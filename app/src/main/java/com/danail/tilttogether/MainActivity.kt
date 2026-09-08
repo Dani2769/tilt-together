@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -38,6 +39,8 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.danail.tilttogether.ui.theme.TiltTogetherTheme
+import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.sqrt
 
 private const val MOVE_STEP = 0.05f
@@ -45,13 +48,58 @@ private const val BALL_RADIUS = 0.035f
 private const val GOAL_X = 0.82f
 private const val GOAL_Y = 0.82f
 private const val GOAL_RADIUS = 0.08f
+private val START_POSITION = BallPosition(0.18f, 0.18f)
+
+private val COURSE_OBSTACLES = listOf(
+    Obstacle(left = 0.32f, top = 0.06f, right = 0.39f, bottom = 0.56f),
+    Obstacle(left = 0.39f, top = 0.50f, right = 0.75f, bottom = 0.57f),
+    Obstacle(left = 0.68f, top = 0.28f, right = 0.75f, bottom = 0.50f)
+)
 
 data class BallPosition(val x: Float, val y: Float)
 
-fun moveBall(position: BallPosition, dx: Float, dy: Float): BallPosition = BallPosition(
-    x = (position.x + dx).coerceIn(BALL_RADIUS, 1f - BALL_RADIUS),
-    y = (position.y + dy).coerceIn(BALL_RADIUS, 1f - BALL_RADIUS)
+data class Obstacle(
+    val left: Float,
+    val top: Float,
+    val right: Float,
+    val bottom: Float
 )
+
+data class MoveResult(val position: BallPosition, val collided: Boolean)
+
+fun tryMoveBall(
+    position: BallPosition,
+    dx: Float,
+    dy: Float,
+    obstacles: List<Obstacle> = COURSE_OBSTACLES
+): MoveResult {
+    val candidate = BallPosition(position.x + dx, position.y + dy)
+    val hitsBoundary = candidate.x - BALL_RADIUS < 0f ||
+        candidate.x + BALL_RADIUS > 1f ||
+        candidate.y - BALL_RADIUS < 0f ||
+        candidate.y + BALL_RADIUS > 1f
+    val hitsObstacle = obstacles.any { obstacle ->
+        circleIntersectsObstacle(candidate, BALL_RADIUS, obstacle)
+    }
+
+    return if (hitsBoundary || hitsObstacle) {
+        MoveResult(position = position, collided = true)
+    } else {
+        MoveResult(position = candidate, collided = false)
+    }
+}
+
+private fun circleIntersectsObstacle(
+    center: BallPosition,
+    radius: Float,
+    obstacle: Obstacle
+): Boolean {
+    val closestX = max(obstacle.left, min(center.x, obstacle.right))
+    val closestY = max(obstacle.top, min(center.y, obstacle.bottom))
+    val dx = center.x - closestX
+    val dy = center.y - closestY
+    return dx * dx + dy * dy <= radius * radius
+}
 
 fun isInsideGoal(position: BallPosition): Boolean {
     val dx = position.x - GOAL_X
@@ -75,11 +123,20 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 fun GameScreen(modifier: Modifier = Modifier) {
-    var ballPosition by remember { mutableStateOf(BallPosition(0.18f, 0.18f)) }
+    var ballPosition by remember { mutableStateOf(START_POSITION) }
+    var collisionCount by remember { mutableStateOf(0) }
     val won = isInsideGoal(ballPosition)
 
     fun move(dx: Float, dy: Float) {
-        if (!won) ballPosition = moveBall(ballPosition, dx, dy)
+        if (won) return
+        val result = tryMoveBall(ballPosition, dx, dy)
+        ballPosition = result.position
+        if (result.collided) collisionCount++
+    }
+
+    fun reset() {
+        ballPosition = START_POSITION
+        collisionCount = 0
     }
 
     Column(
@@ -101,7 +158,28 @@ fun GameScreen(modifier: Modifier = Modifier) {
             color = if (won) Color(0xFF087A4B) else Color(0xFF596377)
         )
 
-        Spacer(Modifier.height(24.dp))
+        Spacer(Modifier.height(16.dp))
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "Collisions: $collisionCount",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = Color(0xFF3E485C)
+            )
+            Button(
+                onClick = ::reset,
+                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF3E485C))
+            ) {
+                Text("Reset")
+            }
+        }
+
+        Spacer(Modifier.height(16.dp))
 
         GameBoard(
             ballPosition = ballPosition,
@@ -110,10 +188,10 @@ fun GameScreen(modifier: Modifier = Modifier) {
                 .aspectRatio(1f)
         )
 
-        Spacer(Modifier.height(24.dp))
+        Spacer(Modifier.height(18.dp))
 
         if (won) {
-            Button(onClick = { ballPosition = BallPosition(0.18f, 0.18f) }) {
+            Button(onClick = ::reset) {
                 Text("Play again")
             }
         } else {
@@ -151,6 +229,20 @@ private fun GameBoard(ballPosition: BallPosition, modifier: Modifier = Modifier)
                 center = goalCenter,
                 style = Stroke(width = 3.dp.toPx())
             )
+            COURSE_OBSTACLES.forEach { obstacle ->
+                drawRoundRect(
+                    color = Color(0xFFE05A67),
+                    topLeft = Offset(
+                        x = size.width * obstacle.left,
+                        y = size.height * obstacle.top
+                    ),
+                    size = androidx.compose.ui.geometry.Size(
+                        width = size.width * (obstacle.right - obstacle.left),
+                        height = size.height * (obstacle.bottom - obstacle.top)
+                    ),
+                    cornerRadius = androidx.compose.ui.geometry.CornerRadius(6.dp.toPx())
+                )
+            }
             drawCircle(
                 color = Color(0xFFFFC857),
                 radius = ballRadiusPx,
@@ -176,10 +268,11 @@ private fun DirectionControls(onMove: (Float, Float) -> Unit) {
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
         DirectionButton(label = "Up", onClick = { onMove(0f, -MOVE_STEP) })
         Row(
-            horizontalArrangement = Arrangement.spacedBy(56.dp),
+            horizontalArrangement = Arrangement.Center,
             verticalAlignment = Alignment.CenterVertically
         ) {
             DirectionButton(label = "Left", onClick = { onMove(-MOVE_STEP, 0f) })
+            Spacer(Modifier.width(56.dp))
             DirectionButton(label = "Right", onClick = { onMove(MOVE_STEP, 0f) })
         }
         DirectionButton(label = "Down", onClick = { onMove(0f, MOVE_STEP) })
