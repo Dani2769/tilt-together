@@ -25,6 +25,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -42,8 +43,10 @@ import com.danail.tilttogether.ui.theme.TiltTogetherTheme
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sqrt
+import kotlinx.coroutines.delay
 
 private const val MOVE_STEP = 0.05f
+private const val ROUND_DURATION_SECONDS = 45
 private const val BALL_RADIUS = 0.035f
 private const val GOAL_X = 0.82f
 private const val GOAL_Y = 0.82f
@@ -66,6 +69,28 @@ data class Obstacle(
 )
 
 data class MoveResult(val position: BallPosition, val collided: Boolean)
+
+enum class GameStatus {
+    PLAYING,
+    WON,
+    LOST
+}
+
+data class RoundClock(val remainingSeconds: Int, val status: GameStatus)
+
+fun tickRound(remainingSeconds: Int, status: GameStatus): RoundClock {
+    if (status != GameStatus.PLAYING || remainingSeconds <= 0) {
+        return RoundClock(remainingSeconds.coerceAtLeast(0), status)
+    }
+    val nextSeconds = (remainingSeconds - 1).coerceAtLeast(0)
+    val nextStatus = if (nextSeconds == 0) GameStatus.LOST else GameStatus.PLAYING
+    return RoundClock(nextSeconds, nextStatus)
+}
+
+fun formatTime(totalSeconds: Int): String {
+    val safeSeconds = totalSeconds.coerceAtLeast(0)
+    return "%d:%02d".format(safeSeconds / 60, safeSeconds % 60)
+}
 
 fun tryMoveBall(
     position: BallPosition,
@@ -125,18 +150,42 @@ class MainActivity : ComponentActivity() {
 fun GameScreen(modifier: Modifier = Modifier) {
     var ballPosition by remember { mutableStateOf(START_POSITION) }
     var collisionCount by remember { mutableStateOf(0) }
-    val won = isInsideGoal(ballPosition)
+    var remainingSeconds by remember { mutableStateOf(ROUND_DURATION_SECONDS) }
+    var gameStatus by remember { mutableStateOf(GameStatus.PLAYING) }
+
+    LaunchedEffect(gameStatus) {
+        while (gameStatus == GameStatus.PLAYING) {
+            delay(1_000)
+            val nextClock = tickRound(remainingSeconds, gameStatus)
+            remainingSeconds = nextClock.remainingSeconds
+            gameStatus = nextClock.status
+        }
+    }
 
     fun move(dx: Float, dy: Float) {
-        if (won) return
+        if (gameStatus != GameStatus.PLAYING) return
         val result = tryMoveBall(ballPosition, dx, dy)
         ballPosition = result.position
         if (result.collided) collisionCount++
+        if (isInsideGoal(result.position)) gameStatus = GameStatus.WON
     }
 
     fun reset() {
         ballPosition = START_POSITION
         collisionCount = 0
+        remainingSeconds = ROUND_DURATION_SECONDS
+        gameStatus = GameStatus.PLAYING
+    }
+
+    val statusMessage = when (gameStatus) {
+        GameStatus.PLAYING -> "Guide the ball into the green goal"
+        GameStatus.WON -> "Goal reached with ${formatTime(remainingSeconds)} remaining!"
+        GameStatus.LOST -> "Time is up!"
+    }
+    val statusColor = when (gameStatus) {
+        GameStatus.PLAYING -> Color(0xFF596377)
+        GameStatus.WON -> Color(0xFF087A4B)
+        GameStatus.LOST -> Color(0xFFB3261E)
     }
 
     Column(
@@ -153,9 +202,9 @@ fun GameScreen(modifier: Modifier = Modifier) {
             color = Color(0xFF172033)
         )
         Text(
-            text = if (won) "Goal reached!" else "Guide the ball into the green goal",
+            text = statusMessage,
             style = MaterialTheme.typography.bodyLarge,
-            color = if (won) Color(0xFF087A4B) else Color(0xFF596377)
+            color = statusColor
         )
 
         Spacer(Modifier.height(16.dp))
@@ -170,6 +219,12 @@ fun GameScreen(modifier: Modifier = Modifier) {
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.SemiBold,
                 color = Color(0xFF3E485C)
+            )
+            Text(
+                text = "Time: ${formatTime(remainingSeconds)}",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                color = if (remainingSeconds <= 10) Color(0xFFB3261E) else Color(0xFF3E485C)
             )
             Button(
                 onClick = ::reset,
@@ -190,7 +245,7 @@ fun GameScreen(modifier: Modifier = Modifier) {
 
         Spacer(Modifier.height(18.dp))
 
-        if (won) {
+        if (gameStatus != GameStatus.PLAYING) {
             Button(onClick = ::reset) {
                 Text("Play again")
             }

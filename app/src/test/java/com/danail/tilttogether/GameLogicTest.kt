@@ -39,4 +39,25 @@ class GameLogicTest {
         assertTrue(isInsideGoal(BallPosition(0.82f, 0.82f)))
         assertFalse(isInsideGoal(BallPosition(0.74f, 0.82f)))
     }
+
+    @Test
+    fun timerContinuesWhileTimeRemains() {
+        assertEquals(RoundClock(9, GameStatus.PLAYING), tickRound(10, GameStatus.PLAYING))
+    }
+
+    @Test
+    fun timerTransitionsToLostAtZero() {
+        assertEquals(RoundClock(0, GameStatus.LOST), tickRound(1, GameStatus.PLAYING))
+    }
+
+    @Test
+    fun timerDoesNotChangeAfterRoundEnds() {
+        assertEquals(RoundClock(12, GameStatus.WON), tickRound(12, GameStatus.WON))
+    }
+
+    @Test
+    fun timeIsFormattedForDisplay() {
+        assertEquals("1:05", formatTime(65))
+        assertEquals("0:00", formatTime(0))
+    }
 }
