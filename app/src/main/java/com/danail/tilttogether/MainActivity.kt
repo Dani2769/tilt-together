@@ -1,5 +1,10 @@
 package com.danail.tilttogether
 
+import android.content.Context
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -25,27 +30,35 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.danail.tilttogether.ui.theme.TiltTogetherTheme
+import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.sign
 import kotlin.math.sqrt
 import kotlinx.coroutines.delay
 
 private const val MOVE_STEP = 0.05f
+private const val TILT_STEP = 0.0065f
+private const val TILT_DEAD_ZONE_DEGREES = 3f
+private const val MAX_TILT_DEGREES = 20f
 private const val ROUND_DURATION_SECONDS = 45
 private const val BALL_RADIUS = 0.035f
 private const val GOAL_X = 0.82f
@@ -69,6 +82,21 @@ data class Obstacle(
 )
 
 data class MoveResult(val position: BallPosition, val collided: Boolean)
+
+data class TiltInput(val x: Float, val y: Float)
+
+fun processTilt(pitchDelta: Float, rollDelta: Float): TiltInput = TiltInput(
+    x = normalizeTilt(-rollDelta),
+    y = normalizeTilt(pitchDelta)
+)
+
+private fun normalizeTilt(angle: Float): Float {
+    val magnitude = abs(angle)
+    if (magnitude <= TILT_DEAD_ZONE_DEGREES) return 0f
+    val normalized = (magnitude - TILT_DEAD_ZONE_DEGREES) /
+        (MAX_TILT_DEGREES - TILT_DEAD_ZONE_DEGREES)
+    return sign(angle) * normalized.coerceAtMost(1f)
+}
 
 enum class GameStatus {
     PLAYING,
@@ -152,6 +180,23 @@ fun GameScreen(modifier: Modifier = Modifier) {
     var collisionCount by remember { mutableStateOf(0) }
     var remainingSeconds by remember { mutableStateOf(ROUND_DURATION_SECONDS) }
     var gameStatus by remember { mutableStateOf(GameStatus.PLAYING) }
+    var rawPitch by remember { mutableStateOf(0f) }
+    var rawRoll by remember { mutableStateOf(0f) }
+    var neutralPitch by remember { mutableStateOf(0f) }
+    var neutralRoll by remember { mutableStateOf(0f) }
+    var isCalibrated by remember { mutableStateOf(false) }
+    var sensorAvailable by remember { mutableStateOf(false) }
+    var tiltColliding by remember { mutableStateOf(false) }
+    val tiltInput = processTilt(rawPitch - neutralPitch, rawRoll - neutralRoll)
+    val currentTiltInput by rememberUpdatedState(tiltInput)
+
+    TiltSensorEffect(
+        onReading = { pitch, roll ->
+            rawPitch = pitch
+            rawRoll = roll
+        },
+        onAvailabilityChanged = { sensorAvailable = it }
+    )
 
     LaunchedEffect(gameStatus) {
         while (gameStatus == GameStatus.PLAYING) {
@@ -162,12 +207,26 @@ fun GameScreen(modifier: Modifier = Modifier) {
         }
     }
 
-    fun move(dx: Float, dy: Float) {
+    fun move(dx: Float, dy: Float, continuous: Boolean = false) {
         if (gameStatus != GameStatus.PLAYING) return
         val result = tryMoveBall(ballPosition, dx, dy)
         ballPosition = result.position
-        if (result.collided) collisionCount++
+        if (result.collided && (!continuous || !tiltColliding)) collisionCount++
+        if (continuous) tiltColliding = result.collided
         if (isInsideGoal(result.position)) gameStatus = GameStatus.WON
+    }
+
+    LaunchedEffect(gameStatus, isCalibrated) {
+        while (gameStatus == GameStatus.PLAYING && isCalibrated) {
+            delay(16)
+            val dx = currentTiltInput.x * TILT_STEP
+            val dy = currentTiltInput.y * TILT_STEP
+            if (dx != 0f || dy != 0f) {
+                move(dx, dy, continuous = true)
+            } else {
+                tiltColliding = false
+            }
+        }
     }
 
     fun reset() {
@@ -175,6 +234,7 @@ fun GameScreen(modifier: Modifier = Modifier) {
         collisionCount = 0
         remainingSeconds = ROUND_DURATION_SECONDS
         gameStatus = GameStatus.PLAYING
+        tiltColliding = false
     }
 
     val statusMessage = when (gameStatus) {
@@ -207,7 +267,42 @@ fun GameScreen(modifier: Modifier = Modifier) {
             color = statusColor
         )
 
-        Spacer(Modifier.height(16.dp))
+        Spacer(Modifier.height(8.dp))
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column {
+                Text(
+                    text = if (sensorAvailable) {
+                        "Pitch %.1f°  Roll %.1f°".format(rawPitch, rawRoll)
+                    } else {
+                        "Rotation sensor unavailable"
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Color(0xFF596377)
+                )
+                Text(
+                    text = if (isCalibrated) "Tilt control active" else "Calibrate before tilting",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = if (isCalibrated) Color(0xFF087A4B) else Color(0xFF8A5A00)
+                )
+            }
+            Button(
+                onClick = {
+                    neutralPitch = rawPitch
+                    neutralRoll = rawRoll
+                    isCalibrated = true
+                },
+                enabled = sensorAvailable
+            ) {
+                Text(if (isCalibrated) "Recalibrate" else "Calibrate")
+            }
+        }
+
+        Spacer(Modifier.height(8.dp))
 
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -343,6 +438,49 @@ private fun DirectionButton(label: String, onClick: () -> Unit) {
         shape = RoundedCornerShape(14.dp)
     ) {
         Text(text = label, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+    }
+}
+
+@Composable
+private fun TiltSensorEffect(
+    onReading: (pitch: Float, roll: Float) -> Unit,
+    onAvailabilityChanged: (Boolean) -> Unit
+) {
+    val context = LocalContext.current
+    val currentOnReading by rememberUpdatedState(onReading)
+    val currentOnAvailabilityChanged by rememberUpdatedState(onAvailabilityChanged)
+
+    DisposableEffect(context) {
+        val sensorManager = context.getSystemService(Context.SENSOR_SERVICE) as SensorManager
+        val rotationSensor = sensorManager.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR)
+        currentOnAvailabilityChanged(rotationSensor != null)
+
+        val listener = object : SensorEventListener {
+            private val rotationMatrix = FloatArray(9)
+            private val orientation = FloatArray(3)
+
+            override fun onSensorChanged(event: SensorEvent) {
+                SensorManager.getRotationMatrixFromVector(rotationMatrix, event.values)
+                SensorManager.getOrientation(rotationMatrix, orientation)
+                val pitch = Math.toDegrees(orientation[1].toDouble()).toFloat()
+                val roll = Math.toDegrees(orientation[2].toDouble()).toFloat()
+                currentOnReading(pitch, roll)
+            }
+
+            override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
+        }
+
+        if (rotationSensor != null) {
+            sensorManager.registerListener(
+                listener,
+                rotationSensor,
+                SensorManager.SENSOR_DELAY_GAME
+            )
+        }
+
+        onDispose {
+            sensorManager.unregisterListener(listener)
+        }
     }
 }
 

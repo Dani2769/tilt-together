@@ -60,4 +60,14 @@ class GameLogicTest {
         assertEquals("1:05", formatTime(65))
         assertEquals("0:00", formatTime(0))
     }
+
+    @Test
+    fun smallTiltIsRemovedByDeadZone() {
+        assertEquals(TiltInput(0f, 0f), processTilt(pitchDelta = 2f, rollDelta = -2f))
+    }
+
+    @Test
+    fun tiltIsNormalizedAndLimited() {
+        assertEquals(TiltInput(-1f, 1f), processTilt(pitchDelta = 30f, rollDelta = 30f))
+    }
 }
