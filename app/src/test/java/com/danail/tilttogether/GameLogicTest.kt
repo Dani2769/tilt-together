@@ -70,4 +70,30 @@ class GameLogicTest {
     fun tiltIsNormalizedAndLimited() {
         assertEquals(TiltInput(-1f, 1f), processTilt(pitchDelta = 30f, rollDelta = 30f))
     }
+
+    @Test
+    fun mediumTiltUsesFineControlCurve() {
+        val input = processTilt(pitchDelta = 12.25f, rollDelta = 0f)
+
+        assertTrue(input.y > 0.25f)
+        assertTrue(input.y < 0.45f)
+    }
+
+    @Test
+    fun angleSmoothingUsesShortestPathAcrossBoundary() {
+        val smoothed = smoothAngle(previous = 179f, current = -179f)
+
+        assertTrue(smoothed > 179f || smoothed < -179f)
+    }
+
+    @Test
+    fun diagonalMovementSlidesAlongObstacle() {
+        val obstacle = Obstacle(left = 0.30f, top = 0.10f, right = 0.40f, bottom = 0.30f)
+        val start = BallPosition(0.25f, 0.20f)
+
+        assertEquals(
+            MoveResult(BallPosition(0.25f, 0.25f), collided = true),
+            tryMoveBall(start, dx = 0.02f, dy = 0.05f, obstacles = listOf(obstacle))
+        )
+    }
 }

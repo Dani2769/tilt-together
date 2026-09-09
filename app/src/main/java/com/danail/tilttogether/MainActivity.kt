@@ -6,6 +6,7 @@ import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
 import android.os.Bundle
+import android.view.Surface
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -37,6 +38,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -51,14 +53,17 @@ import com.danail.tilttogether.ui.theme.TiltTogetherTheme
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.pow
 import kotlin.math.sign
 import kotlin.math.sqrt
 import kotlinx.coroutines.delay
 
 private const val MOVE_STEP = 0.05f
-private const val TILT_STEP = 0.0065f
-private const val TILT_DEAD_ZONE_DEGREES = 3f
-private const val MAX_TILT_DEGREES = 20f
+private const val TILT_SPEED_PER_SECOND = 0.42f
+private const val TILT_DEAD_ZONE_DEGREES = 2.5f
+private const val MAX_TILT_DEGREES = 22f
+private const val TILT_RESPONSE_EXPONENT = 1.6f
+private const val SENSOR_SMOOTHING_ALPHA = 0.18f
 private const val ROUND_DURATION_SECONDS = 45
 private const val BALL_RADIUS = 0.035f
 private const val GOAL_X = 0.82f
@@ -93,9 +98,20 @@ fun processTilt(pitchDelta: Float, rollDelta: Float): TiltInput = TiltInput(
 private fun normalizeTilt(angle: Float): Float {
     val magnitude = abs(angle)
     if (magnitude <= TILT_DEAD_ZONE_DEGREES) return 0f
-    val normalized = (magnitude - TILT_DEAD_ZONE_DEGREES) /
-        (MAX_TILT_DEGREES - TILT_DEAD_ZONE_DEGREES)
+    val linear = ((magnitude - TILT_DEAD_ZONE_DEGREES) /
+        (MAX_TILT_DEGREES - TILT_DEAD_ZONE_DEGREES)).coerceIn(0f, 1f)
+    val normalized = linear.pow(TILT_RESPONSE_EXPONENT)
     return sign(angle) * normalized.coerceAtMost(1f)
+}
+
+fun smoothAngle(previous: Float, current: Float): Float {
+    var difference = current - previous
+    while (difference > 180f) difference -= 360f
+    while (difference < -180f) difference += 360f
+    var smoothed = previous + SENSOR_SMOOTHING_ALPHA * difference
+    while (smoothed > 180f) smoothed -= 360f
+    while (smoothed < -180f) smoothed += 360f
+    return smoothed
 }
 
 enum class GameStatus {
@@ -126,32 +142,50 @@ fun tryMoveBall(
     dy: Float,
     obstacles: List<Obstacle> = COURSE_OBSTACLES
 ): MoveResult {
-    val candidate = BallPosition(position.x + dx, position.y + dy)
+    var nextPosition = position
+    var collided = false
+
+    if (dx != 0f) {
+        val horizontalCandidate = BallPosition(position.x + dx, position.y)
+        if (isValidPosition(horizontalCandidate, obstacles)) {
+            nextPosition = horizontalCandidate
+        } else {
+            collided = true
+        }
+    }
+
+    if (dy != 0f) {
+        val verticalCandidate = BallPosition(nextPosition.x, position.y + dy)
+        if (isValidPosition(verticalCandidate, obstacles)) {
+            nextPosition = verticalCandidate
+        } else {
+            collided = true
+        }
+    }
+
+    return MoveResult(position = nextPosition, collided = collided)
+}
+
+private fun isValidPosition(candidate: BallPosition, obstacles: List<Obstacle>): Boolean {
     val hitsBoundary = candidate.x - BALL_RADIUS < 0f ||
         candidate.x + BALL_RADIUS > 1f ||
         candidate.y - BALL_RADIUS < 0f ||
         candidate.y + BALL_RADIUS > 1f
     val hitsObstacle = obstacles.any { obstacle ->
-        circleIntersectsObstacle(candidate, BALL_RADIUS, obstacle)
+        circleIntersectsObstacle(candidate, obstacle)
     }
-
-    return if (hitsBoundary || hitsObstacle) {
-        MoveResult(position = position, collided = true)
-    } else {
-        MoveResult(position = candidate, collided = false)
-    }
+    return !hitsBoundary && !hitsObstacle
 }
 
 private fun circleIntersectsObstacle(
     center: BallPosition,
-    radius: Float,
     obstacle: Obstacle
 ): Boolean {
     val closestX = max(obstacle.left, min(center.x, obstacle.right))
     val closestY = max(obstacle.top, min(center.y, obstacle.bottom))
     val dx = center.x - closestX
     val dy = center.y - closestY
-    return dx * dx + dy * dy <= radius * radius
+    return dx * dx + dy * dy <= BALL_RADIUS * BALL_RADIUS
 }
 
 fun isInsideGoal(position: BallPosition): Boolean {
@@ -217,10 +251,18 @@ fun GameScreen(modifier: Modifier = Modifier) {
     }
 
     LaunchedEffect(gameStatus, isCalibrated) {
+        var previousFrameNanos = 0L
         while (gameStatus == GameStatus.PLAYING && isCalibrated) {
-            delay(16)
-            val dx = currentTiltInput.x * TILT_STEP
-            val dy = currentTiltInput.y * TILT_STEP
+            val frameNanos = withFrameNanos { it }
+            if (previousFrameNanos == 0L) {
+                previousFrameNanos = frameNanos
+                continue
+            }
+            val elapsedSeconds = ((frameNanos - previousFrameNanos) / 1_000_000_000f)
+                .coerceAtMost(0.05f)
+            previousFrameNanos = frameNanos
+            val dx = currentTiltInput.x * TILT_SPEED_PER_SECOND * elapsedSeconds
+            val dy = currentTiltInput.y * TILT_SPEED_PER_SECOND * elapsedSeconds
             if (dx != 0f || dy != 0f) {
                 move(dx, dy, continuous = true)
             } else {
@@ -260,6 +302,11 @@ fun GameScreen(modifier: Modifier = Modifier) {
             isCalibrated = true
         }
         val isLandscape = maxWidth > maxHeight
+
+        LaunchedEffect(isLandscape) {
+            isCalibrated = false
+            tiltColliding = false
+        }
 
         if (isLandscape) {
             Row(
@@ -531,14 +578,38 @@ private fun TiltSensorEffect(
 
         val listener = object : SensorEventListener {
             private val rotationMatrix = FloatArray(9)
+            private val remappedMatrix = FloatArray(9)
             private val orientation = FloatArray(3)
+            private var filteredPitch = 0f
+            private var filteredRoll = 0f
+            private var hasReading = false
 
             override fun onSensorChanged(event: SensorEvent) {
                 SensorManager.getRotationMatrixFromVector(rotationMatrix, event.values)
-                SensorManager.getOrientation(rotationMatrix, orientation)
+                val (axisX, axisY) = when (context.display?.rotation ?: Surface.ROTATION_0) {
+                    Surface.ROTATION_90 -> SensorManager.AXIS_Y to SensorManager.AXIS_MINUS_X
+                    Surface.ROTATION_180 -> SensorManager.AXIS_MINUS_X to SensorManager.AXIS_MINUS_Y
+                    Surface.ROTATION_270 -> SensorManager.AXIS_MINUS_Y to SensorManager.AXIS_X
+                    else -> SensorManager.AXIS_X to SensorManager.AXIS_Y
+                }
+                SensorManager.remapCoordinateSystem(
+                    rotationMatrix,
+                    axisX,
+                    axisY,
+                    remappedMatrix
+                )
+                SensorManager.getOrientation(remappedMatrix, orientation)
                 val pitch = Math.toDegrees(orientation[1].toDouble()).toFloat()
                 val roll = Math.toDegrees(orientation[2].toDouble()).toFloat()
-                currentOnReading(pitch, roll)
+                if (!hasReading) {
+                    filteredPitch = pitch
+                    filteredRoll = roll
+                    hasReading = true
+                } else {
+                    filteredPitch = smoothAngle(filteredPitch, pitch)
+                    filteredRoll = smoothAngle(filteredRoll, roll)
+                }
+                currentOnReading(filteredPitch, filteredRoll)
             }
 
             override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
