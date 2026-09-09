@@ -1,0 +1,36 @@
+package com.danail.tilttogether
+
+data class BallPosition(val x: Float, val y: Float)
+
+data class Obstacle(
+    val left: Float,
+    val top: Float,
+    val right: Float,
+    val bottom: Float
+)
+
+data class MoveResult(val position: BallPosition, val collided: Boolean)
+
+data class TiltInput(val x: Float, val y: Float)
+
+data class ProcessedTilt(
+    val input: TiltInput,
+    val horizontalActive: Boolean,
+    val verticalActive: Boolean
+)
+
+enum class Sensitivity(val label: String, val speedMultiplier: Float) {
+    LOW("Low", 0.7f),
+    MEDIUM("Medium", 1f),
+    HIGH("High", 1.35f);
+
+    fun next(): Sensitivity = entries[(ordinal + 1) % entries.size]
+}
+
+enum class GameStatus {
+    PLAYING,
+    WON,
+    LOST
+}
+
+data class RoundClock(val remainingSeconds: Int, val status: GameStatus)

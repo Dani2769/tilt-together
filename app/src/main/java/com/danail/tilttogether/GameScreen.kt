@@ -1,0 +1,434 @@
+package com.danail.tilttogether
+
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.danail.tilttogether.ui.theme.TiltTogetherTheme
+import kotlinx.coroutines.delay
+
+@Composable
+fun GameScreen(modifier: Modifier = Modifier) {
+    var ballPosition by remember { mutableStateOf(START_POSITION) }
+    var collisionCount by remember { mutableStateOf(0) }
+    var remainingSeconds by remember { mutableStateOf(ROUND_DURATION_SECONDS) }
+    var gameStatus by remember { mutableStateOf(GameStatus.PLAYING) }
+    var rawPitch by remember { mutableStateOf(0f) }
+    var rawRoll by remember { mutableStateOf(0f) }
+    var neutralPitch by remember { mutableStateOf(0f) }
+    var neutralRoll by remember { mutableStateOf(0f) }
+    var isCalibrated by remember { mutableStateOf(false) }
+    var isCalibrating by remember { mutableStateOf(false) }
+    var sensorAvailable by remember { mutableStateOf(false) }
+    var tiltColliding by remember { mutableStateOf(false) }
+    var sensitivity by remember { mutableStateOf(Sensitivity.MEDIUM) }
+    val calibrationPitchSamples = remember { mutableListOf<Float>() }
+    val calibrationRollSamples = remember { mutableListOf<Float>() }
+    val currentPitchDelta by rememberUpdatedState(rawPitch - neutralPitch)
+    val currentRollDelta by rememberUpdatedState(rawRoll - neutralRoll)
+    val currentSensitivity by rememberUpdatedState(sensitivity)
+
+    TiltSensorEffect(
+        onReading = { pitch, roll ->
+            rawPitch = pitch
+            rawRoll = roll
+            if (isCalibrating) {
+                calibrationPitchSamples += pitch
+                calibrationRollSamples += roll
+            }
+        },
+        onAvailabilityChanged = { sensorAvailable = it }
+    )
+
+    LaunchedEffect(isCalibrating) {
+        if (isCalibrating) {
+            delay(1_000)
+            if (calibrationPitchSamples.isNotEmpty()) {
+                neutralPitch = averageAngles(calibrationPitchSamples)
+                neutralRoll = averageAngles(calibrationRollSamples)
+                isCalibrated = true
+            }
+            isCalibrating = false
+        }
+    }
+
+    LaunchedEffect(gameStatus) {
+        while (gameStatus == GameStatus.PLAYING) {
+            delay(1_000)
+            val nextClock = tickRound(remainingSeconds, gameStatus)
+            remainingSeconds = nextClock.remainingSeconds
+            gameStatus = nextClock.status
+        }
+    }
+
+    fun move(dx: Float, dy: Float, continuous: Boolean = false) {
+        if (gameStatus != GameStatus.PLAYING) return
+        val result = tryMoveBall(ballPosition, dx, dy)
+        ballPosition = result.position
+        if (result.collided && (!continuous || !tiltColliding)) collisionCount++
+        if (continuous) tiltColliding = result.collided
+        if (isInsideGoal(result.position)) gameStatus = GameStatus.WON
+    }
+
+    LaunchedEffect(gameStatus, isCalibrated) {
+        var previousFrameNanos = 0L
+        var horizontalActive = false
+        var verticalActive = false
+        while (gameStatus == GameStatus.PLAYING && isCalibrated) {
+            val frameNanos = withFrameNanos { it }
+            if (previousFrameNanos == 0L) {
+                previousFrameNanos = frameNanos
+                continue
+            }
+            val elapsedSeconds = ((frameNanos - previousFrameNanos) / 1_000_000_000f)
+                .coerceAtMost(0.05f)
+            previousFrameNanos = frameNanos
+            val processed = processTilt(
+                pitchDelta = currentPitchDelta,
+                rollDelta = currentRollDelta,
+                horizontalWasActive = horizontalActive,
+                verticalWasActive = verticalActive
+            )
+            horizontalActive = processed.horizontalActive
+            verticalActive = processed.verticalActive
+            val speed = TILT_SPEED_PER_SECOND * currentSensitivity.speedMultiplier
+            val dx = processed.input.x * speed * elapsedSeconds
+            val dy = processed.input.y * speed * elapsedSeconds
+            if (dx != 0f || dy != 0f) {
+                move(dx, dy, continuous = true)
+            } else {
+                tiltColliding = false
+            }
+        }
+    }
+
+    fun reset() {
+        ballPosition = START_POSITION
+        collisionCount = 0
+        remainingSeconds = ROUND_DURATION_SECONDS
+        gameStatus = GameStatus.PLAYING
+        tiltColliding = false
+    }
+
+    val statusMessage = when (gameStatus) {
+        GameStatus.PLAYING -> "Guide the ball into the green goal"
+        GameStatus.WON -> "Goal reached with ${formatTime(remainingSeconds)} remaining!"
+        GameStatus.LOST -> "Time is up!"
+    }
+    val statusColor = when (gameStatus) {
+        GameStatus.PLAYING -> Color(0xFF596377)
+        GameStatus.WON -> Color(0xFF087A4B)
+        GameStatus.LOST -> Color(0xFFB3261E)
+    }
+
+    BoxWithConstraints(
+        modifier = modifier
+            .fillMaxSize()
+            .background(Color(0xFFF4F6FA))
+            .padding(horizontal = 20.dp, vertical = 14.dp)
+    ) {
+        val onCalibrate = {
+            calibrationPitchSamples.clear()
+            calibrationRollSamples.clear()
+            isCalibrated = false
+            isCalibrating = true
+        }
+        val isLandscape = maxWidth > maxHeight
+
+        LaunchedEffect(isLandscape) {
+            isCalibrated = false
+            tiltColliding = false
+        }
+
+        if (isLandscape) {
+            Row(
+                modifier = Modifier.fillMaxSize(),
+                horizontalArrangement = Arrangement.spacedBy(20.dp)
+            ) {
+                Column(
+                    modifier = Modifier.weight(1.25f),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    GameHeader(statusMessage, statusColor, compact = true)
+                    Spacer(Modifier.height(8.dp))
+                    AdaptiveGameBoard(ballPosition, Modifier.weight(1f).fillMaxWidth())
+                }
+                Column(
+                    modifier = Modifier.weight(0.75f),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.SpaceEvenly
+                ) {
+                    SensorPanel(
+                        rawPitch, rawRoll, sensorAvailable, isCalibrated, isCalibrating,
+                        sensitivity = sensitivity,
+                        onCalibrate = onCalibrate,
+                        onSensitivityChange = { sensitivity = sensitivity.next() },
+                        stacked = true
+                    )
+                    StatsPanel(collisionCount, remainingSeconds, onReset = ::reset)
+                    GameControls(gameStatus, onMove = ::move, onReset = ::reset)
+                }
+            }
+        } else {
+            Column(
+                modifier = Modifier.fillMaxSize(),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                GameHeader(statusMessage, statusColor)
+                Spacer(Modifier.height(8.dp))
+                SensorPanel(
+                    rawPitch, rawRoll, sensorAvailable, isCalibrated, isCalibrating,
+                    sensitivity = sensitivity,
+                    onCalibrate = onCalibrate,
+                    onSensitivityChange = { sensitivity = sensitivity.next() }
+                )
+                Spacer(Modifier.height(8.dp))
+                StatsPanel(collisionCount, remainingSeconds, onReset = ::reset)
+                Spacer(Modifier.height(8.dp))
+                AdaptiveGameBoard(ballPosition, Modifier.weight(1f).fillMaxWidth())
+                Spacer(Modifier.height(8.dp))
+                GameControls(gameStatus, onMove = ::move, onReset = ::reset)
+            }
+        }
+    }
+}
+
+@Composable
+private fun GameHeader(statusMessage: String, statusColor: Color, compact: Boolean = false) {
+    Text(
+        text = "TiltTogether",
+        style = if (compact) MaterialTheme.typography.titleLarge else MaterialTheme.typography.headlineMedium,
+        fontWeight = FontWeight.Bold,
+        color = Color(0xFF172033)
+    )
+    Text(
+        text = statusMessage,
+        style = if (compact) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.bodyLarge,
+        color = statusColor
+    )
+}
+
+@Composable
+private fun SensorPanel(
+    rawPitch: Float,
+    rawRoll: Float,
+    sensorAvailable: Boolean,
+    isCalibrated: Boolean,
+    isCalibrating: Boolean,
+    sensitivity: Sensitivity,
+    onCalibrate: () -> Unit,
+    onSensitivityChange: () -> Unit,
+    stacked: Boolean = false
+) {
+    val readings: @Composable () -> Unit = {
+        Column(horizontalAlignment = if (stacked) Alignment.CenterHorizontally else Alignment.Start) {
+            Text(
+                text = if (sensorAvailable) {
+                    "Pitch %.1f°  Roll %.1f°".format(rawPitch, rawRoll)
+                } else {
+                    "Rotation sensor unavailable"
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = Color(0xFF596377)
+            )
+            Text(
+                text = when {
+                    isCalibrating -> "Hold still - calibrating..."
+                    isCalibrated -> "Tilt control active"
+                    else -> "Calibrate before tilting"
+                },
+                style = MaterialTheme.typography.labelMedium,
+                color = if (isCalibrated) Color(0xFF087A4B) else Color(0xFF8A5A00)
+            )
+        }
+    }
+    val buttons: @Composable () -> Unit = {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Button(onClick = onCalibrate, enabled = sensorAvailable && !isCalibrating) {
+                Text(
+                    when {
+                        isCalibrating -> "Calibrating..."
+                        isCalibrated -> "Recalibrate"
+                        else -> "Calibrate"
+                    }
+                )
+            }
+            Button(
+                onClick = onSensitivityChange,
+                enabled = !isCalibrating,
+                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF667085))
+            ) {
+                Text("Sensitivity: ${sensitivity.label}")
+            }
+        }
+    }
+
+    if (stacked) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            readings()
+            buttons()
+        }
+    } else {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            readings()
+            buttons()
+        }
+    }
+}
+
+@Composable
+private fun StatsPanel(collisionCount: Int, remainingSeconds: Int, onReset: () -> Unit) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = "Collisions: $collisionCount",
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.SemiBold,
+            color = Color(0xFF3E485C)
+        )
+        Text(
+            text = "Time: ${formatTime(remainingSeconds)}",
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.Bold,
+            color = if (remainingSeconds <= 10) Color(0xFFB3261E) else Color(0xFF3E485C)
+        )
+        Button(
+            onClick = onReset,
+            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF3E485C))
+        ) {
+            Text("Reset")
+        }
+    }
+}
+
+@Composable
+private fun AdaptiveGameBoard(ballPosition: BallPosition, modifier: Modifier = Modifier) {
+    BoxWithConstraints(modifier = modifier, contentAlignment = Alignment.Center) {
+        val boardSize = minOf(maxWidth, maxHeight)
+        GameBoard(ballPosition = ballPosition, modifier = Modifier.size(boardSize))
+    }
+}
+
+@Composable
+private fun GameControls(
+    gameStatus: GameStatus,
+    onMove: (Float, Float) -> Unit,
+    onReset: () -> Unit
+) {
+    if (gameStatus != GameStatus.PLAYING) {
+        Button(onClick = onReset) { Text("Play again") }
+    } else {
+        DirectionControls(onMove = onMove)
+    }
+}
+
+@Composable
+private fun GameBoard(ballPosition: BallPosition, modifier: Modifier = Modifier) {
+    Box(modifier = modifier.background(Color(0xFF182235), RoundedCornerShape(20.dp))) {
+        Canvas(modifier = Modifier.fillMaxSize().padding(12.dp)) {
+            val ballRadiusPx = size.minDimension * BALL_RADIUS
+            val goalRadiusPx = size.minDimension * GOAL_RADIUS
+            val goalCenter = Offset(size.width * GOAL_X, size.height * GOAL_Y)
+
+            drawRect(color = Color(0xFF43506A), style = Stroke(width = 4.dp.toPx()))
+            drawCircle(color = Color(0xFF46D78C), radius = goalRadiusPx, center = goalCenter)
+            drawCircle(
+                color = Color(0xFFB7F5D5),
+                radius = goalRadiusPx * 0.62f,
+                center = goalCenter,
+                style = Stroke(width = 3.dp.toPx())
+            )
+            COURSE_OBSTACLES.forEach { obstacle ->
+                drawRoundRect(
+                    color = Color(0xFFE05A67),
+                    topLeft = Offset(size.width * obstacle.left, size.height * obstacle.top),
+                    size = androidx.compose.ui.geometry.Size(
+                        size.width * (obstacle.right - obstacle.left),
+                        size.height * (obstacle.bottom - obstacle.top)
+                    ),
+                    cornerRadius = androidx.compose.ui.geometry.CornerRadius(6.dp.toPx())
+                )
+            }
+            val ballCenter = Offset(size.width * ballPosition.x, size.height * ballPosition.y)
+            drawCircle(Color(0xFFFFC857), ballRadiusPx, ballCenter)
+            drawCircle(
+                color = Color.White.copy(alpha = 0.65f),
+                radius = ballRadiusPx * 0.25f,
+                center = Offset(
+                    ballCenter.x - ballRadiusPx * 0.3f,
+                    ballCenter.y - ballRadiusPx * 0.3f
+                )
+            )
+        }
+    }
+}
+
+@Composable
+private fun DirectionControls(onMove: (Float, Float) -> Unit) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        DirectionButton("Up") { onMove(0f, -MOVE_STEP) }
+        Row(horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
+            DirectionButton("Left") { onMove(-MOVE_STEP, 0f) }
+            Spacer(Modifier.width(56.dp))
+            DirectionButton("Right") { onMove(MOVE_STEP, 0f) }
+        }
+        DirectionButton("Down") { onMove(0f, MOVE_STEP) }
+    }
+}
+
+@Composable
+private fun DirectionButton(label: String, onClick: () -> Unit) {
+    Button(
+        onClick = onClick,
+        modifier = Modifier.size(width = 92.dp, height = 48.dp),
+        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF536DFE)),
+        shape = RoundedCornerShape(14.dp)
+    ) {
+        Text(label, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+    }
+}
+
+@Preview(showBackground = true, showSystemUi = true)
+@Composable
+private fun GameScreenPreview() {
+    TiltTogetherTheme { GameScreen() }
+}
