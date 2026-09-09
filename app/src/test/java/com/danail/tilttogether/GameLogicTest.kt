@@ -70,11 +70,13 @@ class GameLogicTest {
     }
 
     @Test
-    fun tiltIsNormalizedAndLimited() {
-        assertEquals(
-            TiltInput(1f, -1f),
-            processTilt(pitchDelta = 30f, rollDelta = 30f).input
-        )
+    fun diagonalTiltIsLimitedWithoutChangingDirection() {
+        val input = processTilt(pitchDelta = 30f, rollDelta = 30f).input
+        val magnitude = kotlin.math.sqrt(input.x * input.x + input.y * input.y)
+
+        assertEquals(1f, magnitude, 0.0001f)
+        assertEquals(-input.x, input.y, 0.0001f)
+        assertTrue(input.x > 0f)
     }
 
     @Test

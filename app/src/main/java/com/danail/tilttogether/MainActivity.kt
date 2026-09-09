@@ -115,14 +115,23 @@ fun processTilt(
 ): ProcessedTilt {
     val horizontalActive = axisIsActive(rollDelta, horizontalWasActive)
     val verticalActive = axisIsActive(-pitchDelta, verticalWasActive)
-    return ProcessedTilt(
-        input = TiltInput(
+    val limitedInput = limitTiltVector(
+        TiltInput(
             x = normalizeTilt(rollDelta, horizontalActive),
             y = normalizeTilt(-pitchDelta, verticalActive)
-        ),
+        )
+    )
+    return ProcessedTilt(
+        input = limitedInput,
         horizontalActive = horizontalActive,
         verticalActive = verticalActive
     )
+}
+
+private fun limitTiltVector(input: TiltInput): TiltInput {
+    val magnitude = sqrt(input.x * input.x + input.y * input.y)
+    if (magnitude <= 1f) return input
+    return TiltInput(x = input.x / magnitude, y = input.y / magnitude)
 }
 
 private fun axisIsActive(angle: Float, wasActive: Boolean): Boolean =
