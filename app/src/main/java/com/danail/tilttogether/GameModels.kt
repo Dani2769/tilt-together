@@ -9,6 +9,14 @@ data class Obstacle(
     val bottom: Float
 )
 
+data class GameLevel(
+    val name: String,
+    val start: BallPosition,
+    val goal: BallPosition,
+    val timeLimitSeconds: Int,
+    val obstacles: List<Obstacle>
+)
+
 data class MoveResult(val position: BallPosition, val collided: Boolean)
 
 data class TiltInput(val x: Float, val y: Float)

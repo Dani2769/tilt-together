@@ -131,4 +131,27 @@ class GameLogicTest {
         assertEquals(Sensitivity.HIGH, Sensitivity.MEDIUM.next())
         assertEquals(Sensitivity.LOW, Sensitivity.HIGH.next())
     }
+
+    @Test
+    fun gameProvidesThreeDistinctLevels() {
+        assertEquals(3, GAME_LEVELS.size)
+        assertEquals(3, GAME_LEVELS.map { it.name }.distinct().size)
+        assertTrue(GAME_LEVELS.all { it.obstacles.isNotEmpty() })
+        assertTrue(GAME_LEVELS.all { it.timeLimitSeconds > 0 })
+    }
+
+    @Test
+    fun goalDetectionUsesTheSelectedLevelsGoal() {
+        val secondLevel = GAME_LEVELS[1]
+
+        assertTrue(isInsideGoal(secondLevel.goal, secondLevel.goal))
+        assertFalse(isInsideGoal(secondLevel.start, secondLevel.goal))
+    }
+
+    @Test
+    fun levelProgressionWrapsFromFinalLevelToFirst() {
+        assertEquals(1, nextLevelIndex(currentIndex = 0, levelCount = 3))
+        assertEquals(2, nextLevelIndex(currentIndex = 1, levelCount = 3))
+        assertEquals(0, nextLevelIndex(currentIndex = 2, levelCount = 3))
+    }
 }

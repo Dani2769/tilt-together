@@ -5,18 +5,49 @@ import kotlin.math.min
 import kotlin.math.sqrt
 
 internal const val MOVE_STEP = 0.05f
-internal const val ROUND_DURATION_SECONDS = 45
 internal const val BALL_RADIUS = 0.035f
-internal const val GOAL_X = 0.82f
-internal const val GOAL_Y = 0.82f
 internal const val GOAL_RADIUS = 0.08f
-internal val START_POSITION = BallPosition(0.18f, 0.18f)
 
-internal val COURSE_OBSTACLES = listOf(
-    Obstacle(left = 0.32f, top = 0.06f, right = 0.39f, bottom = 0.56f),
-    Obstacle(left = 0.39f, top = 0.50f, right = 0.75f, bottom = 0.57f),
-    Obstacle(left = 0.68f, top = 0.28f, right = 0.75f, bottom = 0.50f)
+internal val GAME_LEVELS = listOf(
+    GameLevel(
+        name = "Warm-up",
+        start = BallPosition(0.18f, 0.18f),
+        goal = BallPosition(0.82f, 0.82f),
+        timeLimitSeconds = 45,
+        obstacles = listOf(
+            Obstacle(0.32f, 0.06f, 0.39f, 0.56f),
+            Obstacle(0.39f, 0.50f, 0.75f, 0.57f),
+            Obstacle(0.68f, 0.28f, 0.75f, 0.50f)
+        )
+    ),
+    GameLevel(
+        name = "Zigzag",
+        start = BallPosition(0.12f, 0.15f),
+        goal = BallPosition(0.86f, 0.84f),
+        timeLimitSeconds = 60,
+        obstacles = listOf(
+            Obstacle(0.05f, 0.30f, 0.68f, 0.37f),
+            Obstacle(0.32f, 0.54f, 0.95f, 0.61f),
+            Obstacle(0.05f, 0.78f, 0.70f, 0.85f)
+        )
+    ),
+    GameLevel(
+        name = "Axis Relay",
+        start = BallPosition(0.12f, 0.18f),
+        goal = BallPosition(0.88f, 0.82f),
+        timeLimitSeconds = 70,
+        obstacles = listOf(
+            Obstacle(0.27f, 0.05f, 0.34f, 0.68f),
+            Obstacle(0.47f, 0.32f, 0.54f, 0.95f),
+            Obstacle(0.67f, 0.05f, 0.74f, 0.68f)
+        )
+    )
 )
+
+fun nextLevelIndex(currentIndex: Int, levelCount: Int): Int {
+    require(levelCount > 0) { "A game must contain at least one level" }
+    return (currentIndex + 1) % levelCount
+}
 
 fun tickRound(remainingSeconds: Int, status: GameStatus): RoundClock {
     if (status != GameStatus.PLAYING || remainingSeconds <= 0) {
@@ -36,7 +67,7 @@ fun tryMoveBall(
     position: BallPosition,
     dx: Float,
     dy: Float,
-    obstacles: List<Obstacle> = COURSE_OBSTACLES
+    obstacles: List<Obstacle> = GAME_LEVELS.first().obstacles
 ): MoveResult {
     var nextPosition = position
     var collided = false
@@ -79,8 +110,8 @@ private fun circleIntersectsObstacle(center: BallPosition, obstacle: Obstacle): 
     return dx * dx + dy * dy <= BALL_RADIUS * BALL_RADIUS
 }
 
-fun isInsideGoal(position: BallPosition): Boolean {
-    val dx = position.x - GOAL_X
-    val dy = position.y - GOAL_Y
+fun isInsideGoal(position: BallPosition, goal: BallPosition = GAME_LEVELS.first().goal): Boolean {
+    val dx = position.x - goal.x
+    val dy = position.y - goal.y
     return sqrt(dx * dx + dy * dy) <= GOAL_RADIUS - BALL_RADIUS
 }

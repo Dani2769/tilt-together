@@ -41,9 +41,11 @@ import kotlinx.coroutines.delay
 
 @Composable
 fun GameScreen(modifier: Modifier = Modifier) {
-    var ballPosition by remember { mutableStateOf(START_POSITION) }
+    var currentLevelIndex by remember { mutableStateOf(0) }
+    val currentLevel = GAME_LEVELS[currentLevelIndex]
+    var ballPosition by remember { mutableStateOf(currentLevel.start) }
     var collisionCount by remember { mutableStateOf(0) }
-    var remainingSeconds by remember { mutableStateOf(ROUND_DURATION_SECONDS) }
+    var remainingSeconds by remember { mutableStateOf(currentLevel.timeLimitSeconds) }
     var gameStatus by remember { mutableStateOf(GameStatus.PLAYING) }
     var rawPitch by remember { mutableStateOf(0f) }
     var rawRoll by remember { mutableStateOf(0f) }
@@ -95,11 +97,11 @@ fun GameScreen(modifier: Modifier = Modifier) {
 
     fun move(dx: Float, dy: Float, continuous: Boolean = false) {
         if (gameStatus != GameStatus.PLAYING) return
-        val result = tryMoveBall(ballPosition, dx, dy)
+        val result = tryMoveBall(ballPosition, dx, dy, currentLevel.obstacles)
         ballPosition = result.position
         if (result.collided && (!continuous || !tiltColliding)) collisionCount++
         if (continuous) tiltColliding = result.collided
-        if (isInsideGoal(result.position)) gameStatus = GameStatus.WON
+        if (isInsideGoal(result.position, currentLevel.goal)) gameStatus = GameStatus.WON
     }
 
     LaunchedEffect(gameStatus, isCalibrated) {
@@ -135,11 +137,23 @@ fun GameScreen(modifier: Modifier = Modifier) {
     }
 
     fun reset() {
-        ballPosition = START_POSITION
+        ballPosition = currentLevel.start
         collisionCount = 0
-        remainingSeconds = ROUND_DURATION_SECONDS
+        remainingSeconds = currentLevel.timeLimitSeconds
         gameStatus = GameStatus.PLAYING
         tiltColliding = false
+    }
+
+    fun nextLevel() {
+        val nextIndex = nextLevelIndex(currentLevelIndex, GAME_LEVELS.size)
+        currentLevelIndex = nextIndex
+        val nextLevel = GAME_LEVELS[nextIndex]
+        ballPosition = nextLevel.start
+        collisionCount = 0
+        remainingSeconds = nextLevel.timeLimitSeconds
+        gameStatus = GameStatus.PLAYING
+        tiltColliding = false
+        isCalibrated = false
     }
 
     val statusMessage = when (gameStatus) {
@@ -181,9 +195,15 @@ fun GameScreen(modifier: Modifier = Modifier) {
                     modifier = Modifier.weight(1.25f),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    GameHeader(statusMessage, statusColor, compact = true)
+                    GameHeader(
+                        currentLevel.name,
+                        currentLevelIndex,
+                        statusMessage,
+                        statusColor,
+                        compact = true
+                    )
                     Spacer(Modifier.height(8.dp))
-                    AdaptiveGameBoard(ballPosition, Modifier.weight(1f).fillMaxWidth())
+                    AdaptiveGameBoard(currentLevel, ballPosition, Modifier.weight(1f).fillMaxWidth())
                 }
                 Column(
                     modifier = Modifier.weight(0.75f),
@@ -198,7 +218,13 @@ fun GameScreen(modifier: Modifier = Modifier) {
                         stacked = true
                     )
                     StatsPanel(collisionCount, remainingSeconds, onReset = ::reset)
-                    GameControls(gameStatus, onMove = ::move, onReset = ::reset)
+                    GameControls(
+                        gameStatus,
+                        hasNextLevel = currentLevelIndex < GAME_LEVELS.lastIndex,
+                        onMove = ::move,
+                        onReset = ::reset,
+                        onNextLevel = ::nextLevel
+                    )
                 }
             }
         } else {
@@ -206,7 +232,7 @@ fun GameScreen(modifier: Modifier = Modifier) {
                 modifier = Modifier.fillMaxSize(),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                GameHeader(statusMessage, statusColor)
+                GameHeader(currentLevel.name, currentLevelIndex, statusMessage, statusColor)
                 Spacer(Modifier.height(8.dp))
                 SensorPanel(
                     rawPitch, rawRoll, sensorAvailable, isCalibrated, isCalibrating,
@@ -217,21 +243,39 @@ fun GameScreen(modifier: Modifier = Modifier) {
                 Spacer(Modifier.height(8.dp))
                 StatsPanel(collisionCount, remainingSeconds, onReset = ::reset)
                 Spacer(Modifier.height(8.dp))
-                AdaptiveGameBoard(ballPosition, Modifier.weight(1f).fillMaxWidth())
+                AdaptiveGameBoard(currentLevel, ballPosition, Modifier.weight(1f).fillMaxWidth())
                 Spacer(Modifier.height(8.dp))
-                GameControls(gameStatus, onMove = ::move, onReset = ::reset)
+                GameControls(
+                    gameStatus,
+                    hasNextLevel = currentLevelIndex < GAME_LEVELS.lastIndex,
+                    onMove = ::move,
+                    onReset = ::reset,
+                    onNextLevel = ::nextLevel
+                )
             }
         }
     }
 }
 
 @Composable
-private fun GameHeader(statusMessage: String, statusColor: Color, compact: Boolean = false) {
+private fun GameHeader(
+    levelName: String,
+    levelIndex: Int,
+    statusMessage: String,
+    statusColor: Color,
+    compact: Boolean = false
+) {
     Text(
         text = "TiltTogether",
         style = if (compact) MaterialTheme.typography.titleLarge else MaterialTheme.typography.headlineMedium,
         fontWeight = FontWeight.Bold,
         color = Color(0xFF172033)
+    )
+    Text(
+        text = "Level ${levelIndex + 1} of ${GAME_LEVELS.size} - $levelName",
+        style = MaterialTheme.typography.labelLarge,
+        fontWeight = FontWeight.SemiBold,
+        color = Color(0xFF536DFE)
     )
     Text(
         text = statusMessage,
@@ -341,33 +385,41 @@ private fun StatsPanel(collisionCount: Int, remainingSeconds: Int, onReset: () -
 }
 
 @Composable
-private fun AdaptiveGameBoard(ballPosition: BallPosition, modifier: Modifier = Modifier) {
+private fun AdaptiveGameBoard(
+    level: GameLevel,
+    ballPosition: BallPosition,
+    modifier: Modifier = Modifier
+) {
     BoxWithConstraints(modifier = modifier, contentAlignment = Alignment.Center) {
         val boardSize = minOf(maxWidth, maxHeight)
-        GameBoard(ballPosition = ballPosition, modifier = Modifier.size(boardSize))
+        GameBoard(level = level, ballPosition = ballPosition, modifier = Modifier.size(boardSize))
     }
 }
 
 @Composable
 private fun GameControls(
     gameStatus: GameStatus,
+    hasNextLevel: Boolean,
     onMove: (Float, Float) -> Unit,
-    onReset: () -> Unit
+    onReset: () -> Unit,
+    onNextLevel: () -> Unit
 ) {
-    if (gameStatus != GameStatus.PLAYING) {
-        Button(onClick = onReset) { Text("Play again") }
-    } else {
-        DirectionControls(onMove = onMove)
+    when (gameStatus) {
+        GameStatus.PLAYING -> DirectionControls(onMove = onMove)
+        GameStatus.WON -> Button(onClick = onNextLevel) {
+            Text(if (hasNextLevel) "Next level" else "Back to level 1")
+        }
+        GameStatus.LOST -> Button(onClick = onReset) { Text("Try again") }
     }
 }
 
 @Composable
-private fun GameBoard(ballPosition: BallPosition, modifier: Modifier = Modifier) {
+private fun GameBoard(level: GameLevel, ballPosition: BallPosition, modifier: Modifier = Modifier) {
     Box(modifier = modifier.background(Color(0xFF182235), RoundedCornerShape(20.dp))) {
         Canvas(modifier = Modifier.fillMaxSize().padding(12.dp)) {
             val ballRadiusPx = size.minDimension * BALL_RADIUS
             val goalRadiusPx = size.minDimension * GOAL_RADIUS
-            val goalCenter = Offset(size.width * GOAL_X, size.height * GOAL_Y)
+            val goalCenter = Offset(size.width * level.goal.x, size.height * level.goal.y)
 
             drawRect(color = Color(0xFF43506A), style = Stroke(width = 4.dp.toPx()))
             drawCircle(color = Color(0xFF46D78C), radius = goalRadiusPx, center = goalCenter)
@@ -377,7 +429,7 @@ private fun GameBoard(ballPosition: BallPosition, modifier: Modifier = Modifier)
                 center = goalCenter,
                 style = Stroke(width = 3.dp.toPx())
             )
-            COURSE_OBSTACLES.forEach { obstacle ->
+            level.obstacles.forEach { obstacle ->
                 drawRoundRect(
                     color = Color(0xFFE05A67),
                     topLeft = Offset(size.width * obstacle.left, size.height * obstacle.top),
