@@ -49,6 +49,9 @@ fun nextLevelIndex(currentIndex: Int, levelCount: Int): Int {
     return (currentIndex + 1) % levelCount
 }
 
+fun shouldRunTimer(status: GameStatus, isCalibrated: Boolean): Boolean =
+    status == GameStatus.PLAYING && isCalibrated
+
 fun tickRound(remainingSeconds: Int, status: GameStatus): RoundClock {
     if (status != GameStatus.PLAYING || remainingSeconds <= 0) {
         return RoundClock(remainingSeconds.coerceAtLeast(0), status)

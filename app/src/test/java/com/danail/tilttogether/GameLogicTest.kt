@@ -154,4 +154,12 @@ class GameLogicTest {
         assertEquals(2, nextLevelIndex(currentIndex = 1, levelCount = 3))
         assertEquals(0, nextLevelIndex(currentIndex = 2, levelCount = 3))
     }
+
+    @Test
+    fun timerOnlyRunsDuringCalibratedGameplay() {
+        assertFalse(shouldRunTimer(GameStatus.PLAYING, isCalibrated = false))
+        assertTrue(shouldRunTimer(GameStatus.PLAYING, isCalibrated = true))
+        assertFalse(shouldRunTimer(GameStatus.WON, isCalibrated = true))
+        assertFalse(shouldRunTimer(GameStatus.LOST, isCalibrated = true))
+    }
 }

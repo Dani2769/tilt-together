@@ -86,8 +86,8 @@ fun GameScreen(modifier: Modifier = Modifier) {
         }
     }
 
-    LaunchedEffect(gameStatus) {
-        while (gameStatus == GameStatus.PLAYING) {
+    LaunchedEffect(gameStatus, isCalibrated) {
+        while (shouldRunTimer(gameStatus, isCalibrated)) {
             delay(1_000)
             val nextClock = tickRound(remainingSeconds, gameStatus)
             remainingSeconds = nextClock.remainingSeconds
@@ -157,7 +157,11 @@ fun GameScreen(modifier: Modifier = Modifier) {
     }
 
     val statusMessage = when (gameStatus) {
-        GameStatus.PLAYING -> "Guide the ball into the green goal"
+        GameStatus.PLAYING -> when {
+            isCalibrating -> "Hold still - the round starts after calibration"
+            !isCalibrated -> "Calibrate to start the round"
+            else -> "Guide the ball into the green goal"
+        }
         GameStatus.WON -> "Goal reached with ${formatTime(remainingSeconds)} remaining!"
         GameStatus.LOST -> "Time is up!"
     }
