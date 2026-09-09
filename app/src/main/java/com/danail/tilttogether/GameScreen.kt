@@ -22,6 +22,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -39,7 +40,6 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.danail.tilttogether.ui.theme.TiltTogetherTheme
 import kotlinx.coroutines.delay
 
@@ -179,7 +179,7 @@ fun GameScreen(modifier: Modifier = Modifier) {
         modifier = modifier
             .fillMaxSize()
             .background(Color(0xFFF1F4FA))
-            .padding(horizontal = 20.dp, vertical = 14.dp)
+            .padding(horizontal = 16.dp, vertical = 8.dp)
     ) {
         val onCalibrate = {
             calibrationPitchSamples.clear()
@@ -197,11 +197,18 @@ fun GameScreen(modifier: Modifier = Modifier) {
         if (isLandscape) {
             Row(
                 modifier = Modifier.fillMaxSize(),
-                horizontalArrangement = Arrangement.spacedBy(20.dp)
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Column(
                     modifier = Modifier.weight(1.25f),
                     horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    AdaptiveGameBoard(currentLevel, ballPosition, Modifier.weight(1f).fillMaxWidth())
+                }
+                Column(
+                    modifier = Modifier.weight(0.75f),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     GameHeader(
                         currentLevel.name,
@@ -210,14 +217,6 @@ fun GameScreen(modifier: Modifier = Modifier) {
                         statusColor,
                         compact = true
                     )
-                    Spacer(Modifier.height(8.dp))
-                    AdaptiveGameBoard(currentLevel, ballPosition, Modifier.weight(1f).fillMaxWidth())
-                }
-                Column(
-                    modifier = Modifier.weight(0.75f),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.SpaceEvenly
-                ) {
                     SensorPanel(
                         rawPitch, rawRoll, sensorAvailable, isCalibrated, isCalibrating,
                         sensitivity = sensitivity,
@@ -229,7 +228,6 @@ fun GameScreen(modifier: Modifier = Modifier) {
                     GameControls(
                         gameStatus,
                         hasNextLevel = currentLevelIndex < GAME_LEVELS.lastIndex,
-                        onMove = ::move,
                         onReset = ::reset,
                         onNextLevel = ::nextLevel
                     )
@@ -256,7 +254,6 @@ fun GameScreen(modifier: Modifier = Modifier) {
                 GameControls(
                     gameStatus,
                     hasNextLevel = currentLevelIndex < GAME_LEVELS.lastIndex,
-                    onMove = ::move,
                     onReset = ::reset,
                     onNextLevel = ::nextLevel
                 )
@@ -279,8 +276,8 @@ private fun GameHeader(
     ) {
         Text(
             text = "LEVEL ${levelIndex + 1} OF ${GAME_LEVELS.size}  •  ${levelName.uppercase()}",
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
-            style = MaterialTheme.typography.labelMedium,
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = if (compact) 3.dp else 5.dp),
+            style = if (compact) MaterialTheme.typography.labelSmall else MaterialTheme.typography.labelMedium,
             fontWeight = FontWeight.Bold,
             color = Color(0xFF3F51C5)
         )
@@ -288,15 +285,16 @@ private fun GameHeader(
     Spacer(Modifier.height(if (compact) 2.dp else 4.dp))
     Text(
         text = "TiltTogether",
-        style = if (compact) MaterialTheme.typography.titleLarge else MaterialTheme.typography.headlineMedium,
+        style = if (compact) MaterialTheme.typography.titleMedium else MaterialTheme.typography.headlineMedium,
         fontWeight = FontWeight.ExtraBold,
         color = Color(0xFF162039)
     )
     Text(
         text = statusMessage,
-        style = if (compact) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.bodyLarge,
+        style = if (compact) MaterialTheme.typography.bodySmall else MaterialTheme.typography.bodyLarge,
         color = statusColor,
-        fontWeight = FontWeight.Medium
+        fontWeight = FontWeight.Medium,
+        maxLines = if (compact) 2 else 3
     )
 }
 
@@ -314,15 +312,17 @@ private fun SensorPanel(
 ) {
     val readings: @Composable () -> Unit = {
         Column(horizontalAlignment = if (stacked) Alignment.CenterHorizontally else Alignment.Start) {
-            Text(
-                text = if (sensorAvailable) {
-                    "Pitch %.1f°  Roll %.1f°".format(rawPitch, rawRoll)
-                } else {
-                    "Rotation sensor unavailable"
-                },
-                style = MaterialTheme.typography.bodySmall,
-                color = Color(0xFF596377)
-            )
+            if (!stacked || !isCalibrated) {
+                Text(
+                    text = if (sensorAvailable) {
+                        "Pitch %.1f°  Roll %.1f°".format(rawPitch, rawRoll)
+                    } else {
+                        "Rotation sensor unavailable"
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Color(0xFF596377)
+                )
+            }
             Text(
                 text = when {
                     isCalibrating -> "Hold still - calibrating..."
@@ -348,11 +348,12 @@ private fun SensorPanel(
                     }
                 )
             }
-            OutlinedButton(
+            TextButton(
                 onClick = onSensitivityChange,
-                enabled = !isCalibrating
+                enabled = !isCalibrating,
+                colors = ButtonDefaults.textButtonColors(contentColor = Color(0xFF3F51C5))
             ) {
-                Text(sensitivity.label)
+                Text(if (stacked) sensitivity.label else "Sensitivity: ${sensitivity.label}")
             }
         }
     }
@@ -365,11 +366,11 @@ private fun SensorPanel(
     ) {
         if (stacked) {
             Column(
-                modifier = Modifier.padding(10.dp),
+                modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 readings()
-                Spacer(Modifier.height(6.dp))
+                Spacer(Modifier.height(2.dp))
                 buttons()
             }
         } else {
@@ -392,7 +393,7 @@ private fun StatsPanel(collisionCount: Int, remainingSeconds: Int, onReset: () -
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        MetricCard("COLLISIONS", collisionCount.toString(), Modifier.weight(1f))
+        MetricCard("HITS", collisionCount.toString(), Modifier.weight(1f))
         Spacer(Modifier.width(8.dp))
         MetricCard(
             "TIME",
@@ -403,7 +404,8 @@ private fun StatsPanel(collisionCount: Int, remainingSeconds: Int, onReset: () -
         Spacer(Modifier.width(8.dp))
         OutlinedButton(
             onClick = onReset,
-            shape = RoundedCornerShape(12.dp)
+            shape = RoundedCornerShape(12.dp),
+            colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFF3F51C5))
         ) {
             Text("Reset")
         }
@@ -449,12 +451,16 @@ private fun AdaptiveGameBoard(
 private fun GameControls(
     gameStatus: GameStatus,
     hasNextLevel: Boolean,
-    onMove: (Float, Float) -> Unit,
     onReset: () -> Unit,
     onNextLevel: () -> Unit
 ) {
     when (gameStatus) {
-        GameStatus.PLAYING -> DirectionControls(onMove = onMove)
+        GameStatus.PLAYING -> Text(
+            text = "Tilt the phone to move",
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = FontWeight.SemiBold,
+            color = Color(0xFF596377)
+        )
         GameStatus.WON -> Button(onClick = onNextLevel) {
             Text(if (hasNextLevel) "Next level" else "Back to level 1")
         }
@@ -505,34 +511,6 @@ private fun GameBoard(level: GameLevel, ballPosition: BallPosition, modifier: Mo
                     ballCenter.y - ballRadiusPx * 0.3f
                 )
             )
-        }
-    }
-}
-
-@Composable
-private fun DirectionControls(onMove: (Float, Float) -> Unit) {
-    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        DirectionButton("↑", "Up") { onMove(0f, -MOVE_STEP) }
-        Row(horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
-            DirectionButton("←", "Left") { onMove(-MOVE_STEP, 0f) }
-            Spacer(Modifier.width(40.dp))
-            DirectionButton("→", "Right") { onMove(MOVE_STEP, 0f) }
-        }
-        DirectionButton("↓", "Down") { onMove(0f, MOVE_STEP) }
-    }
-}
-
-@Composable
-private fun DirectionButton(symbol: String, label: String, onClick: () -> Unit) {
-    Button(
-        onClick = onClick,
-        modifier = Modifier.size(width = 76.dp, height = 48.dp),
-        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF4D63E8)),
-        shape = RoundedCornerShape(16.dp)
-    ) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Text(symbol, fontSize = 20.sp, fontWeight = FontWeight.Bold)
-            Text(label, fontSize = 9.sp, fontWeight = FontWeight.Medium)
         }
     }
 }

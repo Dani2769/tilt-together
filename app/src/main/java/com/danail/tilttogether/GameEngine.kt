@@ -4,7 +4,6 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sqrt
 
-internal const val MOVE_STEP = 0.05f
 internal const val BALL_RADIUS = 0.035f
 internal const val GOAL_RADIUS = 0.08f
 
