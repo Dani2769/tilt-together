@@ -63,17 +63,23 @@ class GameLogicTest {
 
     @Test
     fun smallTiltIsRemovedByDeadZone() {
-        assertEquals(TiltInput(0f, 0f), processTilt(pitchDelta = 2f, rollDelta = -2f))
+        assertEquals(
+            TiltInput(0f, 0f),
+            processTilt(pitchDelta = 2f, rollDelta = -2f).input
+        )
     }
 
     @Test
     fun tiltIsNormalizedAndLimited() {
-        assertEquals(TiltInput(-1f, 1f), processTilt(pitchDelta = 30f, rollDelta = 30f))
+        assertEquals(
+            TiltInput(-1f, 1f),
+            processTilt(pitchDelta = 30f, rollDelta = 30f).input
+        )
     }
 
     @Test
     fun mediumTiltUsesFineControlCurve() {
-        val input = processTilt(pitchDelta = 12.25f, rollDelta = 0f)
+        val input = processTilt(pitchDelta = 12.25f, rollDelta = 0f).input
 
         assertTrue(input.y > 0.25f)
         assertTrue(input.y < 0.45f)
@@ -95,5 +101,32 @@ class GameLogicTest {
             MoveResult(BallPosition(0.25f, 0.25f), collided = true),
             tryMoveBall(start, dx = 0.02f, dy = 0.05f, obstacles = listOf(obstacle))
         )
+    }
+
+    @Test
+    fun hysteresisKeepsMovementActiveUntilLowerStopThreshold() {
+        val continuing = processTilt(
+            pitchDelta = 2.2f,
+            rollDelta = 0f,
+            verticalWasActive = true
+        )
+        val starting = processTilt(pitchDelta = 2.2f, rollDelta = 0f)
+
+        assertTrue(continuing.verticalActive)
+        assertTrue(continuing.input.y > 0f)
+        assertFalse(starting.verticalActive)
+    }
+
+    @Test
+    fun calibrationAverageHandlesAngleWraparound() {
+        val average = averageAngles(listOf(179f, -179f))
+
+        assertTrue(average > 179f || average < -179f)
+    }
+
+    @Test
+    fun sensitivityCyclesThroughAllPresets() {
+        assertEquals(Sensitivity.HIGH, Sensitivity.MEDIUM.next())
+        assertEquals(Sensitivity.LOW, Sensitivity.HIGH.next())
     }
 }

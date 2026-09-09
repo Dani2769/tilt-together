@@ -60,10 +60,13 @@ import kotlinx.coroutines.delay
 
 private const val MOVE_STEP = 0.05f
 private const val TILT_SPEED_PER_SECOND = 0.42f
-private const val TILT_DEAD_ZONE_DEGREES = 2.5f
+private const val TILT_START_THRESHOLD_DEGREES = 3f
+private const val TILT_STOP_THRESHOLD_DEGREES = 1.8f
 private const val MAX_TILT_DEGREES = 22f
 private const val TILT_RESPONSE_EXPONENT = 1.6f
-private const val SENSOR_SMOOTHING_ALPHA = 0.18f
+private const val SENSOR_SLOW_ALPHA = 0.12f
+private const val SENSOR_FAST_ALPHA = 0.35f
+private const val SENSOR_FAST_CHANGE_DEGREES = 6f
 private const val ROUND_DURATION_SECONDS = 45
 private const val BALL_RADIUS = 0.035f
 private const val GOAL_X = 0.82f
@@ -90,16 +93,47 @@ data class MoveResult(val position: BallPosition, val collided: Boolean)
 
 data class TiltInput(val x: Float, val y: Float)
 
-fun processTilt(pitchDelta: Float, rollDelta: Float): TiltInput = TiltInput(
-    x = normalizeTilt(-rollDelta),
-    y = normalizeTilt(pitchDelta)
+enum class Sensitivity(val label: String, val speedMultiplier: Float) {
+    LOW("Low", 0.7f),
+    MEDIUM("Medium", 1f),
+    HIGH("High", 1.35f);
+
+    fun next(): Sensitivity = entries[(ordinal + 1) % entries.size]
+}
+
+data class ProcessedTilt(
+    val input: TiltInput,
+    val horizontalActive: Boolean,
+    val verticalActive: Boolean
 )
 
-private fun normalizeTilt(angle: Float): Float {
+fun processTilt(
+    pitchDelta: Float,
+    rollDelta: Float,
+    horizontalWasActive: Boolean = false,
+    verticalWasActive: Boolean = false
+): ProcessedTilt {
+    val horizontalActive = axisIsActive(-rollDelta, horizontalWasActive)
+    val verticalActive = axisIsActive(pitchDelta, verticalWasActive)
+    return ProcessedTilt(
+        input = TiltInput(
+            x = normalizeTilt(-rollDelta, horizontalActive),
+            y = normalizeTilt(pitchDelta, verticalActive)
+        ),
+        horizontalActive = horizontalActive,
+        verticalActive = verticalActive
+    )
+}
+
+private fun axisIsActive(angle: Float, wasActive: Boolean): Boolean =
+    if (wasActive) abs(angle) > TILT_STOP_THRESHOLD_DEGREES
+    else abs(angle) >= TILT_START_THRESHOLD_DEGREES
+
+private fun normalizeTilt(angle: Float, active: Boolean): Float {
+    if (!active) return 0f
     val magnitude = abs(angle)
-    if (magnitude <= TILT_DEAD_ZONE_DEGREES) return 0f
-    val linear = ((magnitude - TILT_DEAD_ZONE_DEGREES) /
-        (MAX_TILT_DEGREES - TILT_DEAD_ZONE_DEGREES)).coerceIn(0f, 1f)
+    val linear = ((magnitude - TILT_STOP_THRESHOLD_DEGREES) /
+        (MAX_TILT_DEGREES - TILT_STOP_THRESHOLD_DEGREES)).coerceIn(0f, 1f)
     val normalized = linear.pow(TILT_RESPONSE_EXPONENT)
     return sign(angle) * normalized.coerceAtMost(1f)
 }
@@ -108,10 +142,22 @@ fun smoothAngle(previous: Float, current: Float): Float {
     var difference = current - previous
     while (difference > 180f) difference -= 360f
     while (difference < -180f) difference += 360f
-    var smoothed = previous + SENSOR_SMOOTHING_ALPHA * difference
+    val alpha = if (abs(difference) >= SENSOR_FAST_CHANGE_DEGREES) {
+        SENSOR_FAST_ALPHA
+    } else {
+        SENSOR_SLOW_ALPHA
+    }
+    var smoothed = previous + alpha * difference
     while (smoothed > 180f) smoothed -= 360f
     while (smoothed < -180f) smoothed += 360f
     return smoothed
+}
+
+fun averageAngles(angles: List<Float>): Float {
+    if (angles.isEmpty()) return 0f
+    val averageSin = angles.sumOf { kotlin.math.sin(Math.toRadians(it.toDouble())) } / angles.size
+    val averageCos = angles.sumOf { kotlin.math.cos(Math.toRadians(it.toDouble())) } / angles.size
+    return Math.toDegrees(kotlin.math.atan2(averageSin, averageCos)).toFloat()
 }
 
 enum class GameStatus {
@@ -219,18 +265,39 @@ fun GameScreen(modifier: Modifier = Modifier) {
     var neutralPitch by remember { mutableStateOf(0f) }
     var neutralRoll by remember { mutableStateOf(0f) }
     var isCalibrated by remember { mutableStateOf(false) }
+    var isCalibrating by remember { mutableStateOf(false) }
     var sensorAvailable by remember { mutableStateOf(false) }
     var tiltColliding by remember { mutableStateOf(false) }
-    val tiltInput = processTilt(rawPitch - neutralPitch, rawRoll - neutralRoll)
-    val currentTiltInput by rememberUpdatedState(tiltInput)
+    var sensitivity by remember { mutableStateOf(Sensitivity.MEDIUM) }
+    val calibrationPitchSamples = remember { mutableListOf<Float>() }
+    val calibrationRollSamples = remember { mutableListOf<Float>() }
+    val currentPitchDelta by rememberUpdatedState(rawPitch - neutralPitch)
+    val currentRollDelta by rememberUpdatedState(rawRoll - neutralRoll)
+    val currentSensitivity by rememberUpdatedState(sensitivity)
 
     TiltSensorEffect(
         onReading = { pitch, roll ->
             rawPitch = pitch
             rawRoll = roll
+            if (isCalibrating) {
+                calibrationPitchSamples += pitch
+                calibrationRollSamples += roll
+            }
         },
         onAvailabilityChanged = { sensorAvailable = it }
     )
+
+    LaunchedEffect(isCalibrating) {
+        if (isCalibrating) {
+            delay(1_000)
+            if (calibrationPitchSamples.isNotEmpty()) {
+                neutralPitch = averageAngles(calibrationPitchSamples)
+                neutralRoll = averageAngles(calibrationRollSamples)
+                isCalibrated = true
+            }
+            isCalibrating = false
+        }
+    }
 
     LaunchedEffect(gameStatus) {
         while (gameStatus == GameStatus.PLAYING) {
@@ -252,6 +319,8 @@ fun GameScreen(modifier: Modifier = Modifier) {
 
     LaunchedEffect(gameStatus, isCalibrated) {
         var previousFrameNanos = 0L
+        var horizontalActive = false
+        var verticalActive = false
         while (gameStatus == GameStatus.PLAYING && isCalibrated) {
             val frameNanos = withFrameNanos { it }
             if (previousFrameNanos == 0L) {
@@ -261,8 +330,17 @@ fun GameScreen(modifier: Modifier = Modifier) {
             val elapsedSeconds = ((frameNanos - previousFrameNanos) / 1_000_000_000f)
                 .coerceAtMost(0.05f)
             previousFrameNanos = frameNanos
-            val dx = currentTiltInput.x * TILT_SPEED_PER_SECOND * elapsedSeconds
-            val dy = currentTiltInput.y * TILT_SPEED_PER_SECOND * elapsedSeconds
+            val processed = processTilt(
+                pitchDelta = currentPitchDelta,
+                rollDelta = currentRollDelta,
+                horizontalWasActive = horizontalActive,
+                verticalWasActive = verticalActive
+            )
+            horizontalActive = processed.horizontalActive
+            verticalActive = processed.verticalActive
+            val speed = TILT_SPEED_PER_SECOND * currentSensitivity.speedMultiplier
+            val dx = processed.input.x * speed * elapsedSeconds
+            val dy = processed.input.y * speed * elapsedSeconds
             if (dx != 0f || dy != 0f) {
                 move(dx, dy, continuous = true)
             } else {
@@ -297,9 +375,10 @@ fun GameScreen(modifier: Modifier = Modifier) {
             .padding(horizontal = 20.dp, vertical = 14.dp)
     ) {
         val onCalibrate = {
-            neutralPitch = rawPitch
-            neutralRoll = rawRoll
-            isCalibrated = true
+            calibrationPitchSamples.clear()
+            calibrationRollSamples.clear()
+            isCalibrated = false
+            isCalibrating = true
         }
         val isLandscape = maxWidth > maxHeight
 
@@ -327,8 +406,10 @@ fun GameScreen(modifier: Modifier = Modifier) {
                     verticalArrangement = Arrangement.SpaceEvenly
                 ) {
                     SensorPanel(
-                        rawPitch, rawRoll, sensorAvailable, isCalibrated,
+                        rawPitch, rawRoll, sensorAvailable, isCalibrated, isCalibrating,
+                        sensitivity = sensitivity,
                         onCalibrate = onCalibrate,
+                        onSensitivityChange = { sensitivity = sensitivity.next() },
                         stacked = true
                     )
                     StatsPanel(collisionCount, remainingSeconds, onReset = ::reset)
@@ -343,8 +424,10 @@ fun GameScreen(modifier: Modifier = Modifier) {
                 GameHeader(statusMessage, statusColor)
                 Spacer(Modifier.height(8.dp))
                 SensorPanel(
-                    rawPitch, rawRoll, sensorAvailable, isCalibrated,
-                    onCalibrate = onCalibrate
+                    rawPitch, rawRoll, sensorAvailable, isCalibrated, isCalibrating,
+                    sensitivity = sensitivity,
+                    onCalibrate = onCalibrate,
+                    onSensitivityChange = { sensitivity = sensitivity.next() }
                 )
                 Spacer(Modifier.height(8.dp))
                 StatsPanel(collisionCount, remainingSeconds, onReset = ::reset)
@@ -378,7 +461,10 @@ private fun SensorPanel(
     rawRoll: Float,
     sensorAvailable: Boolean,
     isCalibrated: Boolean,
+    isCalibrating: Boolean,
+    sensitivity: Sensitivity,
     onCalibrate: () -> Unit,
+    onSensitivityChange: () -> Unit,
     stacked: Boolean = false
 ) {
     val readings: @Composable () -> Unit = {
@@ -393,22 +479,44 @@ private fun SensorPanel(
                 color = Color(0xFF596377)
             )
             Text(
-                text = if (isCalibrated) "Tilt control active" else "Calibrate before tilting",
+                text = when {
+                    isCalibrating -> "Hold still - calibrating..."
+                    isCalibrated -> "Tilt control active"
+                    else -> "Calibrate before tilting"
+                },
                 style = MaterialTheme.typography.labelMedium,
                 color = if (isCalibrated) Color(0xFF087A4B) else Color(0xFF8A5A00)
             )
         }
     }
-    val button: @Composable () -> Unit = {
-        Button(onClick = onCalibrate, enabled = sensorAvailable) {
-            Text(if (isCalibrated) "Recalibrate" else "Calibrate")
+    val buttons: @Composable () -> Unit = {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Button(
+                onClick = onCalibrate,
+                enabled = sensorAvailable && !isCalibrating
+            ) {
+                Text(
+                    when {
+                        isCalibrating -> "Calibrating..."
+                        isCalibrated -> "Recalibrate"
+                        else -> "Calibrate"
+                    }
+                )
+            }
+            Button(
+                onClick = onSensitivityChange,
+                enabled = !isCalibrating,
+                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF667085))
+            ) {
+                Text("Sensitivity: ${sensitivity.label}")
+            }
         }
     }
 
     if (stacked) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             readings()
-            button()
+            buttons()
         }
     } else {
         Row(
@@ -417,7 +525,7 @@ private fun SensorPanel(
             verticalAlignment = Alignment.CenterVertically
         ) {
             readings()
-            button()
+            buttons()
         }
     }
 }
