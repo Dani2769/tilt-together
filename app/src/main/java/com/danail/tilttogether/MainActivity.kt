@@ -13,10 +13,10 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -248,105 +248,179 @@ fun GameScreen(modifier: Modifier = Modifier) {
         GameStatus.LOST -> Color(0xFFB3261E)
     }
 
-    Column(
+    BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
             .background(Color(0xFFF4F6FA))
-            .padding(horizontal = 24.dp, vertical = 20.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
+            .padding(horizontal = 20.dp, vertical = 14.dp)
     ) {
-        Text(
-            text = "TiltTogether",
-            style = MaterialTheme.typography.headlineMedium,
-            fontWeight = FontWeight.Bold,
-            color = Color(0xFF172033)
-        )
-        Text(
-            text = statusMessage,
-            style = MaterialTheme.typography.bodyLarge,
-            color = statusColor
-        )
-
-        Spacer(Modifier.height(8.dp))
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column {
-                Text(
-                    text = if (sensorAvailable) {
-                        "Pitch %.1f°  Roll %.1f°".format(rawPitch, rawRoll)
-                    } else {
-                        "Rotation sensor unavailable"
-                    },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = Color(0xFF596377)
-                )
-                Text(
-                    text = if (isCalibrated) "Tilt control active" else "Calibrate before tilting",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = if (isCalibrated) Color(0xFF087A4B) else Color(0xFF8A5A00)
-                )
-            }
-            Button(
-                onClick = {
-                    neutralPitch = rawPitch
-                    neutralRoll = rawRoll
-                    isCalibrated = true
-                },
-                enabled = sensorAvailable
-            ) {
-                Text(if (isCalibrated) "Recalibrate" else "Calibrate")
-            }
+        val onCalibrate = {
+            neutralPitch = rawPitch
+            neutralRoll = rawRoll
+            isCalibrated = true
         }
+        val isLandscape = maxWidth > maxHeight
 
-        Spacer(Modifier.height(8.dp))
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                text = "Collisions: $collisionCount",
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold,
-                color = Color(0xFF3E485C)
-            )
-            Text(
-                text = "Time: ${formatTime(remainingSeconds)}",
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
-                color = if (remainingSeconds <= 10) Color(0xFFB3261E) else Color(0xFF3E485C)
-            )
-            Button(
-                onClick = ::reset,
-                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF3E485C))
+        if (isLandscape) {
+            Row(
+                modifier = Modifier.fillMaxSize(),
+                horizontalArrangement = Arrangement.spacedBy(20.dp)
             ) {
-                Text("Reset")
-            }
-        }
-
-        Spacer(Modifier.height(16.dp))
-
-        GameBoard(
-            ballPosition = ballPosition,
-            modifier = Modifier
-                .fillMaxWidth()
-                .aspectRatio(1f)
-        )
-
-        Spacer(Modifier.height(18.dp))
-
-        if (gameStatus != GameStatus.PLAYING) {
-            Button(onClick = ::reset) {
-                Text("Play again")
+                Column(
+                    modifier = Modifier.weight(1.25f),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    GameHeader(statusMessage, statusColor, compact = true)
+                    Spacer(Modifier.height(8.dp))
+                    AdaptiveGameBoard(ballPosition, Modifier.weight(1f).fillMaxWidth())
+                }
+                Column(
+                    modifier = Modifier.weight(0.75f),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.SpaceEvenly
+                ) {
+                    SensorPanel(
+                        rawPitch, rawRoll, sensorAvailable, isCalibrated,
+                        onCalibrate = onCalibrate,
+                        stacked = true
+                    )
+                    StatsPanel(collisionCount, remainingSeconds, onReset = ::reset)
+                    GameControls(gameStatus, onMove = ::move, onReset = ::reset)
+                }
             }
         } else {
-            DirectionControls(onMove = ::move)
+            Column(
+                modifier = Modifier.fillMaxSize(),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                GameHeader(statusMessage, statusColor)
+                Spacer(Modifier.height(8.dp))
+                SensorPanel(
+                    rawPitch, rawRoll, sensorAvailable, isCalibrated,
+                    onCalibrate = onCalibrate
+                )
+                Spacer(Modifier.height(8.dp))
+                StatsPanel(collisionCount, remainingSeconds, onReset = ::reset)
+                Spacer(Modifier.height(8.dp))
+                AdaptiveGameBoard(ballPosition, Modifier.weight(1f).fillMaxWidth())
+                Spacer(Modifier.height(8.dp))
+                GameControls(gameStatus, onMove = ::move, onReset = ::reset)
+            }
         }
+    }
+}
+
+@Composable
+private fun GameHeader(statusMessage: String, statusColor: Color, compact: Boolean = false) {
+    Text(
+        text = "TiltTogether",
+        style = if (compact) MaterialTheme.typography.titleLarge else MaterialTheme.typography.headlineMedium,
+        fontWeight = FontWeight.Bold,
+        color = Color(0xFF172033)
+    )
+    Text(
+        text = statusMessage,
+        style = if (compact) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.bodyLarge,
+        color = statusColor
+    )
+}
+
+@Composable
+private fun SensorPanel(
+    rawPitch: Float,
+    rawRoll: Float,
+    sensorAvailable: Boolean,
+    isCalibrated: Boolean,
+    onCalibrate: () -> Unit,
+    stacked: Boolean = false
+) {
+    val readings: @Composable () -> Unit = {
+        Column(horizontalAlignment = if (stacked) Alignment.CenterHorizontally else Alignment.Start) {
+            Text(
+                text = if (sensorAvailable) {
+                    "Pitch %.1f°  Roll %.1f°".format(rawPitch, rawRoll)
+                } else {
+                    "Rotation sensor unavailable"
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = Color(0xFF596377)
+            )
+            Text(
+                text = if (isCalibrated) "Tilt control active" else "Calibrate before tilting",
+                style = MaterialTheme.typography.labelMedium,
+                color = if (isCalibrated) Color(0xFF087A4B) else Color(0xFF8A5A00)
+            )
+        }
+    }
+    val button: @Composable () -> Unit = {
+        Button(onClick = onCalibrate, enabled = sensorAvailable) {
+            Text(if (isCalibrated) "Recalibrate" else "Calibrate")
+        }
+    }
+
+    if (stacked) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            readings()
+            button()
+        }
+    } else {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            readings()
+            button()
+        }
+    }
+}
+
+@Composable
+private fun StatsPanel(collisionCount: Int, remainingSeconds: Int, onReset: () -> Unit) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = "Collisions: $collisionCount",
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.SemiBold,
+            color = Color(0xFF3E485C)
+        )
+        Text(
+            text = "Time: ${formatTime(remainingSeconds)}",
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.Bold,
+            color = if (remainingSeconds <= 10) Color(0xFFB3261E) else Color(0xFF3E485C)
+        )
+        Button(
+            onClick = onReset,
+            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF3E485C))
+        ) {
+            Text("Reset")
+        }
+    }
+}
+
+@Composable
+private fun AdaptiveGameBoard(ballPosition: BallPosition, modifier: Modifier = Modifier) {
+    BoxWithConstraints(modifier = modifier, contentAlignment = Alignment.Center) {
+        val boardSize = minOf(maxWidth, maxHeight)
+        GameBoard(ballPosition = ballPosition, modifier = Modifier.size(boardSize))
+    }
+}
+
+@Composable
+private fun GameControls(
+    gameStatus: GameStatus,
+    onMove: (Float, Float) -> Unit,
+    onReset: () -> Unit
+) {
+    if (gameStatus != GameStatus.PLAYING) {
+        Button(onClick = onReset) { Text("Play again") }
+    } else {
+        DirectionControls(onMove = onMove)
     }
 }
 
