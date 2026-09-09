@@ -2,6 +2,7 @@ package com.danail.tilttogether
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -18,6 +19,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -32,6 +35,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
@@ -174,7 +178,7 @@ fun GameScreen(modifier: Modifier = Modifier) {
     BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
-            .background(Color(0xFFF4F6FA))
+            .background(Color(0xFFF1F4FA))
             .padding(horizontal = 20.dp, vertical = 14.dp)
     ) {
         val onCalibrate = {
@@ -269,22 +273,30 @@ private fun GameHeader(
     statusColor: Color,
     compact: Boolean = false
 ) {
+    Surface(
+        shape = RoundedCornerShape(50),
+        color = Color(0xFFE4E9FF)
+    ) {
+        Text(
+            text = "LEVEL ${levelIndex + 1} OF ${GAME_LEVELS.size}  •  ${levelName.uppercase()}",
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = FontWeight.Bold,
+            color = Color(0xFF3F51C5)
+        )
+    }
+    Spacer(Modifier.height(if (compact) 2.dp else 4.dp))
     Text(
         text = "TiltTogether",
         style = if (compact) MaterialTheme.typography.titleLarge else MaterialTheme.typography.headlineMedium,
-        fontWeight = FontWeight.Bold,
-        color = Color(0xFF172033)
-    )
-    Text(
-        text = "Level ${levelIndex + 1} of ${GAME_LEVELS.size} - $levelName",
-        style = MaterialTheme.typography.labelLarge,
-        fontWeight = FontWeight.SemiBold,
-        color = Color(0xFF536DFE)
+        fontWeight = FontWeight.ExtraBold,
+        color = Color(0xFF162039)
     )
     Text(
         text = statusMessage,
         style = if (compact) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.bodyLarge,
-        color = statusColor
+        color = statusColor,
+        fontWeight = FontWeight.Medium
     )
 }
 
@@ -323,7 +335,10 @@ private fun SensorPanel(
         }
     }
     val buttons: @Composable () -> Unit = {
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
             Button(onClick = onCalibrate, enabled = sensorAvailable && !isCalibrating) {
                 Text(
                     when {
@@ -333,29 +348,39 @@ private fun SensorPanel(
                     }
                 )
             }
-            Button(
+            OutlinedButton(
                 onClick = onSensitivityChange,
-                enabled = !isCalibrating,
-                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF667085))
+                enabled = !isCalibrating
             ) {
-                Text("Sensitivity: ${sensitivity.label}")
+                Text(sensitivity.label)
             }
         }
     }
 
-    if (stacked) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            readings()
-            buttons()
-        }
-    } else {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            readings()
-            buttons()
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(16.dp),
+        color = Color.White,
+        tonalElevation = 2.dp
+    ) {
+        if (stacked) {
+            Column(
+                modifier = Modifier.padding(10.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                readings()
+                Spacer(Modifier.height(6.dp))
+                buttons()
+            }
+        } else {
+            Row(
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                readings()
+                buttons()
+            }
         }
     }
 }
@@ -367,23 +392,43 @@ private fun StatsPanel(collisionCount: Int, remainingSeconds: Int, onReset: () -
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Text(
-            text = "Collisions: $collisionCount",
-            style = MaterialTheme.typography.titleMedium,
-            fontWeight = FontWeight.SemiBold,
-            color = Color(0xFF3E485C)
+        MetricCard("COLLISIONS", collisionCount.toString(), Modifier.weight(1f))
+        Spacer(Modifier.width(8.dp))
+        MetricCard(
+            "TIME",
+            formatTime(remainingSeconds),
+            Modifier.weight(1f),
+            valueColor = if (remainingSeconds <= 10) Color(0xFFB3261E) else Color(0xFF162039)
         )
-        Text(
-            text = "Time: ${formatTime(remainingSeconds)}",
-            style = MaterialTheme.typography.titleMedium,
-            fontWeight = FontWeight.Bold,
-            color = if (remainingSeconds <= 10) Color(0xFFB3261E) else Color(0xFF3E485C)
-        )
-        Button(
+        Spacer(Modifier.width(8.dp))
+        OutlinedButton(
             onClick = onReset,
-            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF3E485C))
+            shape = RoundedCornerShape(12.dp)
         ) {
             Text("Reset")
+        }
+    }
+}
+
+@Composable
+private fun MetricCard(
+    label: String,
+    value: String,
+    modifier: Modifier = Modifier,
+    valueColor: Color = Color(0xFF162039)
+) {
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(12.dp),
+        color = Color.White,
+        tonalElevation = 2.dp
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Text(label, style = MaterialTheme.typography.labelSmall, color = Color(0xFF7A8499))
+            Text(value, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = valueColor)
         }
     }
 }
@@ -419,7 +464,13 @@ private fun GameControls(
 
 @Composable
 private fun GameBoard(level: GameLevel, ballPosition: BallPosition, modifier: Modifier = Modifier) {
-    Box(modifier = modifier.background(Color(0xFF182235), RoundedCornerShape(20.dp))) {
+    val boardShape = RoundedCornerShape(20.dp)
+    Box(
+        modifier = modifier
+            .shadow(8.dp, boardShape)
+            .background(Color(0xFF142039), boardShape)
+            .border(2.dp, Color(0xFF2F4165), boardShape)
+    ) {
         Canvas(modifier = Modifier.fillMaxSize().padding(12.dp)) {
             val ballRadiusPx = size.minDimension * BALL_RADIUS
             val goalRadiusPx = size.minDimension * GOAL_RADIUS
@@ -461,25 +512,28 @@ private fun GameBoard(level: GameLevel, ballPosition: BallPosition, modifier: Mo
 @Composable
 private fun DirectionControls(onMove: (Float, Float) -> Unit) {
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        DirectionButton("Up") { onMove(0f, -MOVE_STEP) }
+        DirectionButton("↑", "Up") { onMove(0f, -MOVE_STEP) }
         Row(horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
-            DirectionButton("Left") { onMove(-MOVE_STEP, 0f) }
-            Spacer(Modifier.width(56.dp))
-            DirectionButton("Right") { onMove(MOVE_STEP, 0f) }
+            DirectionButton("←", "Left") { onMove(-MOVE_STEP, 0f) }
+            Spacer(Modifier.width(40.dp))
+            DirectionButton("→", "Right") { onMove(MOVE_STEP, 0f) }
         }
-        DirectionButton("Down") { onMove(0f, MOVE_STEP) }
+        DirectionButton("↓", "Down") { onMove(0f, MOVE_STEP) }
     }
 }
 
 @Composable
-private fun DirectionButton(label: String, onClick: () -> Unit) {
+private fun DirectionButton(symbol: String, label: String, onClick: () -> Unit) {
     Button(
         onClick = onClick,
-        modifier = Modifier.size(width = 92.dp, height = 48.dp),
-        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF536DFE)),
-        shape = RoundedCornerShape(14.dp)
+        modifier = Modifier.size(width = 76.dp, height = 48.dp),
+        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF4D63E8)),
+        shape = RoundedCornerShape(16.dp)
     ) {
-        Text(label, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(symbol, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+            Text(label, fontSize = 9.sp, fontWeight = FontWeight.Medium)
+        }
     }
 }
 
