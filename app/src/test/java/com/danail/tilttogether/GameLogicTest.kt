@@ -72,7 +72,7 @@ class GameLogicTest {
     @Test
     fun tiltIsNormalizedAndLimited() {
         assertEquals(
-            TiltInput(-1f, 1f),
+            TiltInput(1f, -1f),
             processTilt(pitchDelta = 30f, rollDelta = 30f).input
         )
     }
@@ -81,8 +81,8 @@ class GameLogicTest {
     fun mediumTiltUsesFineControlCurve() {
         val input = processTilt(pitchDelta = 12.25f, rollDelta = 0f).input
 
-        assertTrue(input.y > 0.25f)
-        assertTrue(input.y < 0.45f)
+        assertTrue(input.y < -0.25f)
+        assertTrue(input.y > -0.45f)
     }
 
     @Test
@@ -113,7 +113,7 @@ class GameLogicTest {
         val starting = processTilt(pitchDelta = 2.2f, rollDelta = 0f)
 
         assertTrue(continuing.verticalActive)
-        assertTrue(continuing.input.y > 0f)
+        assertTrue(continuing.input.y < 0f)
         assertFalse(starting.verticalActive)
     }
 

@@ -113,12 +113,12 @@ fun processTilt(
     horizontalWasActive: Boolean = false,
     verticalWasActive: Boolean = false
 ): ProcessedTilt {
-    val horizontalActive = axisIsActive(-rollDelta, horizontalWasActive)
-    val verticalActive = axisIsActive(pitchDelta, verticalWasActive)
+    val horizontalActive = axisIsActive(rollDelta, horizontalWasActive)
+    val verticalActive = axisIsActive(-pitchDelta, verticalWasActive)
     return ProcessedTilt(
         input = TiltInput(
-            x = normalizeTilt(-rollDelta, horizontalActive),
-            y = normalizeTilt(pitchDelta, verticalActive)
+            x = normalizeTilt(rollDelta, horizontalActive),
+            y = normalizeTilt(-pitchDelta, verticalActive)
         ),
         horizontalActive = horizontalActive,
         verticalActive = verticalActive
