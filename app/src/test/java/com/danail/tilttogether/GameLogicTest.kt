@@ -162,4 +162,37 @@ class GameLogicTest {
         assertFalse(shouldRunTimer(GameStatus.WON, isCalibrated = true))
         assertFalse(shouldRunTimer(GameStatus.LOST, isCalibrated = true))
     }
+
+    @Test
+    fun movingObstacleReturnsToItsStartAfterOnePeriod() {
+        val level = GAME_LEVELS[1]
+        val start = movingObstaclesAt(level, 0f).first()
+        val afterPeriod = movingObstaclesAt(level, level.movingObstacles.first().periodSeconds).first()
+
+        assertEquals(start.left, afterPeriod.left, 0.0001f)
+        assertEquals(start.top, afterPeriod.top, 0.0001f)
+    }
+
+    @Test
+    fun movingObstacleChangesPositionDuringItsCycle() {
+        val level = GAME_LEVELS[1]
+        val movement = level.movingObstacles.first()
+        val start = movingObstaclesAt(level, 0f).first()
+        val quarterCycle = movingObstaclesAt(level, movement.periodSeconds / 4f).first()
+
+        assertTrue(quarterCycle.left > start.left)
+        assertEquals(start.top, quarterCycle.top, 0.0001f)
+    }
+
+    @Test
+    fun liveObstaclesAreUsedForBallCollision() {
+        val level = GAME_LEVELS[1]
+        val movingObstacle = movingObstaclesAt(level, 0f).first()
+        val center = BallPosition(
+            x = (movingObstacle.left + movingObstacle.right) / 2f,
+            y = (movingObstacle.top + movingObstacle.bottom) / 2f
+        )
+
+        assertTrue(ballIntersectsAnyObstacle(center, obstaclesAt(level, 0f)))
+    }
 }

@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
@@ -50,6 +51,7 @@ fun GameScreen(modifier: Modifier = Modifier) {
     var ballPosition by remember { mutableStateOf(currentLevel.start) }
     var collisionCount by remember { mutableStateOf(0) }
     var remainingSeconds by remember { mutableStateOf(currentLevel.timeLimitSeconds) }
+    var levelElapsedSeconds by remember { mutableStateOf(0f) }
     var gameStatus by remember { mutableStateOf(GameStatus.PLAYING) }
     var rawPitch by remember { mutableStateOf(0f) }
     var rawRoll by remember { mutableStateOf(0f) }
@@ -101,7 +103,7 @@ fun GameScreen(modifier: Modifier = Modifier) {
 
     fun move(dx: Float, dy: Float, continuous: Boolean = false) {
         if (gameStatus != GameStatus.PLAYING) return
-        val result = tryMoveBall(ballPosition, dx, dy, currentLevel.obstacles)
+        val result = tryMoveBall(ballPosition, dx, dy, obstaclesAt(currentLevel, levelElapsedSeconds))
         ballPosition = result.position
         if (result.collided && (!continuous || !tiltColliding)) collisionCount++
         if (continuous) tiltColliding = result.collided
@@ -121,6 +123,12 @@ fun GameScreen(modifier: Modifier = Modifier) {
             val elapsedSeconds = ((frameNanos - previousFrameNanos) / 1_000_000_000f)
                 .coerceAtMost(0.05f)
             previousFrameNanos = frameNanos
+            levelElapsedSeconds += elapsedSeconds
+            if (ballIntersectsAnyObstacle(ballPosition, movingObstaclesAt(currentLevel, levelElapsedSeconds))) {
+                ballPosition = currentLevel.start
+                collisionCount++
+                tiltColliding = false
+            }
             val processed = processTilt(
                 pitchDelta = currentPitchDelta,
                 rollDelta = currentRollDelta,
@@ -144,6 +152,7 @@ fun GameScreen(modifier: Modifier = Modifier) {
         ballPosition = currentLevel.start
         collisionCount = 0
         remainingSeconds = currentLevel.timeLimitSeconds
+        levelElapsedSeconds = 0f
         gameStatus = GameStatus.PLAYING
         tiltColliding = false
     }
@@ -155,6 +164,7 @@ fun GameScreen(modifier: Modifier = Modifier) {
         ballPosition = nextLevel.start
         collisionCount = 0
         remainingSeconds = nextLevel.timeLimitSeconds
+        levelElapsedSeconds = 0f
         gameStatus = GameStatus.PLAYING
         tiltColliding = false
         isCalibrated = false
@@ -194,69 +204,216 @@ fun GameScreen(modifier: Modifier = Modifier) {
             tiltColliding = false
         }
 
-        if (isLandscape) {
-            Row(
-                modifier = Modifier.fillMaxSize(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
+        if (gameStatus == GameStatus.PLAYING && !isCalibrated) {
+            CalibrationScreen(
+                level = currentLevel,
+                levelIndex = currentLevelIndex,
+                rawPitch = rawPitch,
+                rawRoll = rawRoll,
+                sensorAvailable = sensorAvailable,
+                isCalibrating = isCalibrating,
+                sensitivity = sensitivity,
+                isLandscape = isLandscape,
+                onCalibrate = onCalibrate,
+                onSensitivityChange = { sensitivity = it }
+            )
+        } else {
+            GameplayLayout(
+                level = currentLevel,
+                levelIndex = currentLevelIndex,
+                ballPosition = ballPosition,
+                collisionCount = collisionCount,
+                remainingSeconds = remainingSeconds,
+                gameStatus = gameStatus,
+                isLandscape = isLandscape,
+                obstacles = obstaclesAt(currentLevel, levelElapsedSeconds),
+                sensitivity = sensitivity,
+                onSensitivityChange = { sensitivity = it },
+                onReset = ::reset,
+                onNextLevel = ::nextLevel
+            )
+        }
+    }
+}
+
+@Composable
+private fun CalibrationScreen(
+    level: GameLevel,
+    levelIndex: Int,
+    rawPitch: Float,
+    rawRoll: Float,
+    sensorAvailable: Boolean,
+    isCalibrating: Boolean,
+    sensitivity: Sensitivity,
+    isLandscape: Boolean,
+    onCalibrate: () -> Unit,
+    onSensitivityChange: (Sensitivity) -> Unit
+) {
+    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        Surface(
+            modifier = Modifier.fillMaxWidth(if (isLandscape) 0.58f else 1f),
+            shape = RoundedCornerShape(28.dp),
+            color = Color.White,
+            tonalElevation = 4.dp
+        ) {
+            Column(
+                modifier = Modifier.padding(horizontal = 24.dp, vertical = 20.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Column(
-                    modifier = Modifier.weight(1.25f),
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    AdaptiveGameBoard(currentLevel, ballPosition, Modifier.weight(1f).fillMaxWidth())
-                }
-                Column(
-                    modifier = Modifier.weight(0.75f),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    GameHeader(
-                        currentLevel.name,
-                        currentLevelIndex,
-                        statusMessage,
-                        statusColor,
-                        compact = true
-                    )
-                    SensorPanel(
-                        rawPitch, rawRoll, sensorAvailable, isCalibrated, isCalibrating,
-                        sensitivity = sensitivity,
-                        onCalibrate = onCalibrate,
-                        onSensitivityChange = { sensitivity = sensitivity.next() },
-                        stacked = true
-                    )
-                    StatsPanel(collisionCount, remainingSeconds, onReset = ::reset)
-                    GameControls(
-                        gameStatus,
-                        hasNextLevel = currentLevelIndex < GAME_LEVELS.lastIndex,
-                        onReset = ::reset,
-                        onNextLevel = ::nextLevel
-                    )
+                LevelBadge(level.name, levelIndex)
+                Text("Ready to tilt?", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.ExtraBold, color = Color(0xFF162039))
+                Text(
+                    if (isCalibrating) "Keep the phone still and level." else "Hold the phone comfortably, then calibrate. The timer starts when calibration finishes.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = Color(0xFF596377)
+                )
+                if (isCalibrating) CircularProgressIndicator(color = Color(0xFF496EF2))
+                Text(
+                    if (sensorAvailable) "Pitch %.1f°   Roll %.1f°".format(rawPitch, rawRoll) else "Rotation sensor unavailable",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = if (sensorAvailable) Color(0xFF596377) else Color(0xFFB3261E)
+                )
+                SensitivitySelector(sensitivity, onSensitivityChange)
+                Button(onClick = onCalibrate, enabled = sensorAvailable && !isCalibrating, modifier = Modifier.fillMaxWidth()) {
+                    Text(if (isCalibrating) "Calibrating…" else "Calibrate and start")
                 }
             }
-        } else {
-            Column(
-                modifier = Modifier.fillMaxSize(),
-                horizontalAlignment = Alignment.CenterHorizontally
+        }
+    }
+}
+
+@Composable
+private fun GameplayLayout(
+    level: GameLevel,
+    levelIndex: Int,
+    ballPosition: BallPosition,
+    collisionCount: Int,
+    remainingSeconds: Int,
+    gameStatus: GameStatus,
+    isLandscape: Boolean,
+    obstacles: List<Obstacle>,
+    sensitivity: Sensitivity,
+    onSensitivityChange: (Sensitivity) -> Unit,
+    onReset: () -> Unit,
+    onNextLevel: () -> Unit
+) {
+    if (isLandscape) {
+        Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            GameBoardWithResult(level, ballPosition, obstacles, gameStatus, collisionCount, remainingSeconds, levelIndex, onReset, onNextLevel, Modifier.weight(1.35f).fillMaxSize())
+            GameHud(level, levelIndex, collisionCount, remainingSeconds, sensitivity, onSensitivityChange, onReset, Modifier.weight(0.65f))
+        }
+    } else {
+        Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
+            GameHud(level, levelIndex, collisionCount, remainingSeconds, sensitivity, onSensitivityChange, onReset)
+            Spacer(Modifier.height(8.dp))
+            GameBoardWithResult(level, ballPosition, obstacles, gameStatus, collisionCount, remainingSeconds, levelIndex, onReset, onNextLevel, Modifier.weight(1f).fillMaxWidth())
+        }
+    }
+}
+
+@Composable
+private fun GameHud(
+    level: GameLevel,
+    levelIndex: Int,
+    hits: Int,
+    seconds: Int,
+    sensitivity: Sensitivity,
+    onSensitivityChange: (Sensitivity) -> Unit,
+    onReset: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Column(modifier, horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        LevelBadge(level.name, levelIndex)
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            MetricCard("TIME", formatTime(seconds), Modifier.weight(1f), if (seconds <= 10) Color(0xFFB3261E) else Color(0xFF162039))
+            MetricCard("HITS", hits.toString(), Modifier.weight(1f))
+            TextButton(onClick = onReset) { Text("Reset") }
+        }
+        SensitivitySelector(sensitivity, onSensitivityChange, compact = true)
+    }
+}
+
+@Composable
+private fun SensitivitySelector(
+    sensitivity: Sensitivity,
+    onSensitivityChange: (Sensitivity) -> Unit,
+    compact: Boolean = false
+) {
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        if (!compact) {
+            Text("Sensitivity", style = MaterialTheme.typography.labelMedium, color = Color(0xFF596377))
+        }
+        Surface(shape = RoundedCornerShape(14.dp), color = Color(0xFFE8ECF7)) {
+            Row(
+                modifier = Modifier.padding(3.dp),
+                horizontalArrangement = Arrangement.spacedBy(3.dp)
             ) {
-                GameHeader(currentLevel.name, currentLevelIndex, statusMessage, statusColor)
-                Spacer(Modifier.height(8.dp))
-                SensorPanel(
-                    rawPitch, rawRoll, sensorAvailable, isCalibrated, isCalibrating,
-                    sensitivity = sensitivity,
-                    onCalibrate = onCalibrate,
-                    onSensitivityChange = { sensitivity = sensitivity.next() }
-                )
-                Spacer(Modifier.height(8.dp))
-                StatsPanel(collisionCount, remainingSeconds, onReset = ::reset)
-                Spacer(Modifier.height(8.dp))
-                AdaptiveGameBoard(currentLevel, ballPosition, Modifier.weight(1f).fillMaxWidth())
-                Spacer(Modifier.height(8.dp))
-                GameControls(
-                    gameStatus,
-                    hasNextLevel = currentLevelIndex < GAME_LEVELS.lastIndex,
-                    onReset = ::reset,
-                    onNextLevel = ::nextLevel
-                )
+                Sensitivity.entries.forEach { option ->
+                    val selected = option == sensitivity
+                    TextButton(
+                        onClick = { onSensitivityChange(option) },
+                        colors = ButtonDefaults.textButtonColors(
+                            containerColor = if (selected) Color(0xFF496EF2) else Color.Transparent,
+                            contentColor = if (selected) Color.White else Color(0xFF33415F)
+                        ),
+                        shape = RoundedCornerShape(11.dp)
+                    ) {
+                        Text(
+                            if (compact && option == Sensitivity.MEDIUM) "Med" else option.label,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LevelBadge(levelName: String, levelIndex: Int) {
+    Surface(shape = RoundedCornerShape(50), color = Color(0xFFE4E9FF)) {
+        Text(
+            "LEVEL ${levelIndex + 1} OF ${GAME_LEVELS.size}  •  ${levelName.uppercase()}",
+            Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = FontWeight.Bold,
+            color = Color(0xFF3F51C5)
+        )
+    }
+}
+
+@Composable
+private fun GameBoardWithResult(
+    level: GameLevel,
+    ballPosition: BallPosition,
+    obstacles: List<Obstacle>,
+    status: GameStatus,
+    hits: Int,
+    seconds: Int,
+    levelIndex: Int,
+    onReset: () -> Unit,
+    onNextLevel: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    BoxWithConstraints(modifier, contentAlignment = Alignment.Center) {
+        val boardSize = minOf(maxWidth, maxHeight)
+        Box(Modifier.size(boardSize), contentAlignment = Alignment.Center) {
+            GameBoard(level, ballPosition, obstacles, Modifier.fillMaxSize())
+            if (status != GameStatus.PLAYING) {
+                Surface(shape = RoundedCornerShape(24.dp), color = Color(0xF2FFFFFF), tonalElevation = 8.dp) {
+                    Column(Modifier.padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text(if (status == GameStatus.WON) "Level complete!" else "Time's up", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.ExtraBold, color = Color(0xFF162039))
+                        Text(if (status == GameStatus.WON) "${formatTime(seconds)} left  •  $hits hits" else "Try the level again", color = Color(0xFF596377))
+                        Button(onClick = if (status == GameStatus.WON) onNextLevel else onReset) {
+                            Text(if (status == GameStatus.WON) if (levelIndex < GAME_LEVELS.lastIndex) "Next level" else "Back to level 1" else "Try again")
+                        }
+                    }
+                }
             }
         }
     }
@@ -469,7 +626,12 @@ private fun GameControls(
 }
 
 @Composable
-private fun GameBoard(level: GameLevel, ballPosition: BallPosition, modifier: Modifier = Modifier) {
+private fun GameBoard(
+    level: GameLevel,
+    ballPosition: BallPosition,
+    obstacles: List<Obstacle> = level.obstacles,
+    modifier: Modifier = Modifier
+) {
     val boardShape = RoundedCornerShape(20.dp)
     Box(
         modifier = modifier
@@ -490,9 +652,9 @@ private fun GameBoard(level: GameLevel, ballPosition: BallPosition, modifier: Mo
                 center = goalCenter,
                 style = Stroke(width = 3.dp.toPx())
             )
-            level.obstacles.forEach { obstacle ->
+            obstacles.forEachIndexed { index, obstacle ->
                 drawRoundRect(
-                    color = Color(0xFFE05A67),
+                    color = if (index < level.obstacles.size) Color(0xFFE05A67) else Color(0xFFFF9F43),
                     topLeft = Offset(size.width * obstacle.left, size.height * obstacle.top),
                     size = androidx.compose.ui.geometry.Size(
                         size.width * (obstacle.right - obstacle.left),

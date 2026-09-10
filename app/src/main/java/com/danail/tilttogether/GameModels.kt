@@ -9,12 +9,23 @@ data class Obstacle(
     val bottom: Float
 )
 
+enum class MovementAxis { HORIZONTAL, VERTICAL }
+
+data class MovingObstacle(
+    val obstacle: Obstacle,
+    val axis: MovementAxis,
+    val distance: Float,
+    val periodSeconds: Float,
+    val phase: Float = 0f
+)
+
 data class GameLevel(
     val name: String,
     val start: BallPosition,
     val goal: BallPosition,
     val timeLimitSeconds: Int,
-    val obstacles: List<Obstacle>
+    val obstacles: List<Obstacle>,
+    val movingObstacles: List<MovingObstacle> = emptyList()
 )
 
 data class MoveResult(val position: BallPosition, val collided: Boolean)

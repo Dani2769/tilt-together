@@ -3,6 +3,7 @@ package com.danail.tilttogether
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sqrt
+import kotlin.math.sin
 
 internal const val BALL_RADIUS = 0.035f
 internal const val GOAL_RADIUS = 0.08f
@@ -28,6 +29,14 @@ internal val GAME_LEVELS = listOf(
             Obstacle(0.05f, 0.30f, 0.68f, 0.37f),
             Obstacle(0.32f, 0.54f, 0.95f, 0.61f),
             Obstacle(0.05f, 0.78f, 0.70f, 0.85f)
+        ),
+        movingObstacles = listOf(
+            MovingObstacle(
+                obstacle = Obstacle(0.43f, 0.40f, 0.54f, 0.48f),
+                axis = MovementAxis.HORIZONTAL,
+                distance = 0.24f,
+                periodSeconds = 3.8f
+            )
         )
     ),
     GameLevel(
@@ -39,9 +48,46 @@ internal val GAME_LEVELS = listOf(
             Obstacle(0.27f, 0.05f, 0.34f, 0.68f),
             Obstacle(0.47f, 0.32f, 0.54f, 0.95f),
             Obstacle(0.67f, 0.05f, 0.74f, 0.68f)
+        ),
+        movingObstacles = listOf(
+            MovingObstacle(
+                obstacle = Obstacle(0.34f, 0.18f, 0.47f, 0.25f),
+                axis = MovementAxis.VERTICAL,
+                distance = 0.22f,
+                periodSeconds = 4.2f
+            ),
+            MovingObstacle(
+                obstacle = Obstacle(0.54f, 0.70f, 0.67f, 0.77f),
+                axis = MovementAxis.VERTICAL,
+                distance = 0.18f,
+                periodSeconds = 3.4f,
+                phase = 0.5f
+            )
         )
     )
 )
+
+fun movingObstaclesAt(level: GameLevel, elapsedSeconds: Float): List<Obstacle> =
+    level.movingObstacles.map { moving ->
+        val wave = sin((elapsedSeconds / moving.periodSeconds + moving.phase) * 2f * Math.PI).toFloat()
+        val offset = moving.distance * wave
+        when (moving.axis) {
+            MovementAxis.HORIZONTAL -> moving.obstacle.copy(
+                left = moving.obstacle.left + offset,
+                right = moving.obstacle.right + offset
+            )
+            MovementAxis.VERTICAL -> moving.obstacle.copy(
+                top = moving.obstacle.top + offset,
+                bottom = moving.obstacle.bottom + offset
+            )
+        }
+    }
+
+fun obstaclesAt(level: GameLevel, elapsedSeconds: Float): List<Obstacle> =
+    level.obstacles + movingObstaclesAt(level, elapsedSeconds)
+
+fun ballIntersectsAnyObstacle(position: BallPosition, obstacles: List<Obstacle>): Boolean =
+    obstacles.any { circleIntersectsObstacle(position, it) }
 
 fun nextLevelIndex(currentIndex: Int, levelCount: Int): Int {
     require(levelCount > 0) { "A game must contain at least one level" }
