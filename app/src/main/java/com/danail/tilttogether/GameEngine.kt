@@ -115,14 +115,15 @@ fun tryMoveBall(
     position: BallPosition,
     dx: Float,
     dy: Float,
-    obstacles: List<Obstacle> = GAME_LEVELS.first().obstacles
+    obstacles: List<Obstacle> = GAME_LEVELS.first().obstacles,
+    boardAspectRatio: Float = 1f
 ): MoveResult {
     var nextPosition = position
     var collided = false
 
     if (dx != 0f) {
         val horizontalCandidate = BallPosition(position.x + dx, position.y)
-        if (isValidPosition(horizontalCandidate, obstacles)) {
+        if (isValidPosition(horizontalCandidate, obstacles, boardAspectRatio)) {
             nextPosition = horizontalCandidate
         } else {
             collided = true
@@ -131,7 +132,7 @@ fun tryMoveBall(
 
     if (dy != 0f) {
         val verticalCandidate = BallPosition(nextPosition.x, position.y + dy)
-        if (isValidPosition(verticalCandidate, obstacles)) {
+        if (isValidPosition(verticalCandidate, obstacles, boardAspectRatio)) {
             nextPosition = verticalCandidate
         } else {
             collided = true
@@ -141,13 +142,40 @@ fun tryMoveBall(
     return MoveResult(position = nextPosition, collided = collided)
 }
 
-private fun isValidPosition(candidate: BallPosition, obstacles: List<Obstacle>): Boolean {
-    val hitsBoundary = candidate.x - BALL_RADIUS < 0f ||
-        candidate.x + BALL_RADIUS > 1f ||
-        candidate.y - BALL_RADIUS < 0f ||
-        candidate.y + BALL_RADIUS > 1f
-    val hitsObstacle = obstacles.any { circleIntersectsObstacle(candidate, it) }
+private fun isValidPosition(
+    candidate: BallPosition,
+    obstacles: List<Obstacle>,
+    boardAspectRatio: Float
+): Boolean {
+    val (radiusX, radiusY) = normalizedBallRadii(boardAspectRatio)
+    val hitsBoundary = candidate.x - radiusX < 0f ||
+        candidate.x + radiusX > 1f ||
+        candidate.y - radiusY < 0f ||
+        candidate.y + radiusY > 1f
+    val hitsObstacle = obstacles.any { ellipseIntersectsObstacle(candidate, it, radiusX, radiusY) }
     return !hitsBoundary && !hitsObstacle
+}
+
+private fun normalizedBallRadii(boardAspectRatio: Float): Pair<Float, Float> {
+    val safeAspectRatio = boardAspectRatio.coerceAtLeast(0.01f)
+    return if (safeAspectRatio >= 1f) {
+        BALL_RADIUS / safeAspectRatio to BALL_RADIUS
+    } else {
+        BALL_RADIUS to BALL_RADIUS * safeAspectRatio
+    }
+}
+
+private fun ellipseIntersectsObstacle(
+    center: BallPosition,
+    obstacle: Obstacle,
+    radiusX: Float,
+    radiusY: Float
+): Boolean {
+    val closestX = max(obstacle.left, min(center.x, obstacle.right))
+    val closestY = max(obstacle.top, min(center.y, obstacle.bottom))
+    val normalizedX = (center.x - closestX) / radiusX
+    val normalizedY = (center.y - closestY) / radiusY
+    return normalizedX * normalizedX + normalizedY * normalizedY <= 1f
 }
 
 private fun circleIntersectsObstacle(center: BallPosition, obstacle: Obstacle): Boolean {
@@ -158,8 +186,15 @@ private fun circleIntersectsObstacle(center: BallPosition, obstacle: Obstacle): 
     return dx * dx + dy * dy <= BALL_RADIUS * BALL_RADIUS
 }
 
-fun isInsideGoal(position: BallPosition, goal: BallPosition = GAME_LEVELS.first().goal): Boolean {
-    val dx = position.x - goal.x
-    val dy = position.y - goal.y
+fun isInsideGoal(
+    position: BallPosition,
+    goal: BallPosition = GAME_LEVELS.first().goal,
+    boardAspectRatio: Float = 1f
+): Boolean {
+    val safeAspectRatio = boardAspectRatio.coerceAtLeast(0.01f)
+    val xScale = max(safeAspectRatio, 1f)
+    val yScale = max(1f / safeAspectRatio, 1f)
+    val dx = (position.x - goal.x) * xScale
+    val dy = (position.y - goal.y) * yScale
     return sqrt(dx * dx + dy * dy) <= GOAL_RADIUS - BALL_RADIUS
 }

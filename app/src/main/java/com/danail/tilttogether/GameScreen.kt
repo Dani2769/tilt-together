@@ -47,6 +47,7 @@ fun GameScreen(modifier: Modifier = Modifier) {
     var collisionCount by remember { mutableStateOf(0) }
     var remainingSeconds by remember { mutableStateOf(currentLevel.timeLimitSeconds) }
     var levelElapsedSeconds by remember { mutableStateOf(0f) }
+    var boardAspectRatio by remember { mutableStateOf(1f) }
     var gameStatus by remember { mutableStateOf(GameStatus.PLAYING) }
     var rawPitch by remember { mutableStateOf(0f) }
     var rawRoll by remember { mutableStateOf(0f) }
@@ -98,11 +99,17 @@ fun GameScreen(modifier: Modifier = Modifier) {
 
     fun move(dx: Float, dy: Float, continuous: Boolean = false) {
         if (gameStatus != GameStatus.PLAYING) return
-        val result = tryMoveBall(ballPosition, dx, dy, obstaclesAt(currentLevel, levelElapsedSeconds))
+        val result = tryMoveBall(
+            ballPosition,
+            dx,
+            dy,
+            obstaclesAt(currentLevel, levelElapsedSeconds),
+            boardAspectRatio
+        )
         ballPosition = result.position
         if (result.collided && (!continuous || !tiltColliding)) collisionCount++
         if (continuous) tiltColliding = result.collided
-        if (isInsideGoal(result.position, currentLevel.goal)) gameStatus = GameStatus.WON
+        if (isInsideGoal(result.position, currentLevel.goal, boardAspectRatio)) gameStatus = GameStatus.WON
     }
 
     LaunchedEffect(gameStatus, isCalibrated) {
@@ -187,6 +194,10 @@ fun GameScreen(modifier: Modifier = Modifier) {
             isCalibrating = true
         }
         val isLandscape = maxWidth > maxHeight
+
+        LaunchedEffect(maxWidth, maxHeight) {
+            boardAspectRatio = maxWidth.value / maxHeight.value
+        }
 
         LaunchedEffect(isLandscape) {
             isCalibrated = false

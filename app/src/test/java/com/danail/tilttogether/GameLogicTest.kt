@@ -195,4 +195,21 @@ class GameLogicTest {
 
         assertTrue(ballIntersectsAnyObstacle(center, obstaclesAt(level, 0f)))
     }
+
+    @Test
+    fun landscapeCollisionRadiusMatchesRenderedBall() {
+        val wall = Obstacle(0.40f, 0.10f, 0.45f, 0.90f)
+        val visibleGapFromWall = BALL_RADIUS / 2f
+        val ball = BallPosition(wall.right + visibleGapFromWall + 0.001f, 0.50f)
+
+        val result = tryMoveBall(
+            position = ball,
+            dx = -0.001f,
+            dy = 0f,
+            obstacles = listOf(wall),
+            boardAspectRatio = 2f
+        )
+
+        assertFalse(result.collided)
+    }
 }
