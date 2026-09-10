@@ -256,26 +256,48 @@ private fun CalibrationScreen(
             tonalElevation = 4.dp
         ) {
             Column(
-                modifier = Modifier.padding(horizontal = 24.dp, vertical = 20.dp),
+                modifier = Modifier.padding(
+                    horizontal = 24.dp,
+                    vertical = if (isLandscape) 10.dp else 20.dp
+                ),
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+                verticalArrangement = Arrangement.spacedBy(if (isLandscape) 6.dp else 12.dp)
             ) {
                 LevelBadge(level.name, levelIndex)
-                Text("Ready to tilt?", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.ExtraBold, color = Color(0xFF162039))
+                Text(
+                    "Ready to tilt?",
+                    style = if (isLandscape) MaterialTheme.typography.titleLarge else MaterialTheme.typography.headlineMedium,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = Color(0xFF162039)
+                )
                 Text(
                     if (isCalibrating) "Keep the phone still and level." else "Hold the phone comfortably, then calibrate. The timer starts when calibration finishes.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = Color(0xFF596377)
+                    style = if (isLandscape) MaterialTheme.typography.bodySmall else MaterialTheme.typography.bodyMedium,
+                    color = Color(0xFF596377),
+                    maxLines = 2
                 )
                 if (isCalibrating) CircularProgressIndicator(color = Color(0xFF496EF2))
                 Text(
-                    if (sensorAvailable) "Pitch %.1f°   Roll %.1f°".format(rawPitch, rawRoll) else "Rotation sensor unavailable",
+                    if (sensorAvailable) "Pitch %.1f°  •  Roll %.1f°".format(rawPitch, rawRoll) else "Rotation sensor unavailable",
                     style = MaterialTheme.typography.labelLarge,
                     color = if (sensorAvailable) Color(0xFF596377) else Color(0xFFB3261E)
                 )
-                SensitivitySelector(sensitivity, onSensitivityChange)
-                Button(onClick = onCalibrate, enabled = sensorAvailable && !isCalibrating, modifier = Modifier.fillMaxWidth()) {
-                    Text(if (isCalibrating) "Calibrating…" else "Calibrate and start")
+                SensitivitySelector(sensitivity, onSensitivityChange, compact = isLandscape)
+                Button(
+                    onClick = onCalibrate,
+                    enabled = sensorAvailable && !isCalibrating,
+                    modifier = Modifier.fillMaxWidth().height(if (isLandscape) 44.dp else 48.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = Color(0xFF496EF2),
+                        contentColor = Color.White,
+                        disabledContainerColor = Color(0xFF9EACE0),
+                        disabledContentColor = Color.White
+                    )
+                ) {
+                    Text(
+                        if (isCalibrating) "Calibrating…" else "Calibrate and start",
+                        fontWeight = FontWeight.Bold
+                    )
                 }
             }
         }
