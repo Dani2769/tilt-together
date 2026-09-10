@@ -179,7 +179,6 @@ fun GameScreen(modifier: Modifier = Modifier) {
         modifier = modifier
             .fillMaxSize()
             .background(Color(0xFFF1F4FA))
-            .padding(horizontal = 16.dp, vertical = 8.dp)
     ) {
         val onCalibrate = {
             calibrationPitchSamples.clear()
@@ -215,7 +214,6 @@ fun GameScreen(modifier: Modifier = Modifier) {
                 collisionCount = collisionCount,
                 remainingSeconds = remainingSeconds,
                 gameStatus = gameStatus,
-                isLandscape = isLandscape,
                 obstacles = obstaclesAt(currentLevel, levelElapsedSeconds),
                 sensitivity = sensitivity,
                 onSensitivityChange = { sensitivity = it },
@@ -239,7 +237,7 @@ private fun CalibrationScreen(
     onCalibrate: () -> Unit,
     onSensitivityChange: (Sensitivity) -> Unit
 ) {
-    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+    Box(Modifier.fillMaxSize().padding(16.dp), contentAlignment = Alignment.Center) {
         Surface(
             modifier = Modifier.fillMaxWidth(if (isLandscape) 0.58f else 1f),
             shape = RoundedCornerShape(28.dp),
@@ -281,23 +279,64 @@ private fun GameplayLayout(
     collisionCount: Int,
     remainingSeconds: Int,
     gameStatus: GameStatus,
-    isLandscape: Boolean,
     obstacles: List<Obstacle>,
     sensitivity: Sensitivity,
     onSensitivityChange: (Sensitivity) -> Unit,
     onReset: () -> Unit,
     onNextLevel: () -> Unit
 ) {
-    if (isLandscape) {
-        Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            GameBoardWithResult(level, ballPosition, obstacles, gameStatus, collisionCount, remainingSeconds, levelIndex, onReset, onNextLevel, Modifier.weight(1.35f).fillMaxSize())
-            GameHud(level, levelIndex, collisionCount, remainingSeconds, sensitivity, onSensitivityChange, onReset, Modifier.weight(0.65f))
+    var hudExpanded by remember { mutableStateOf(false) }
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val hudWidthFraction = if (maxWidth > maxHeight) 0.44f else 0.92f
+        GameBoardWithResult(
+            level, ballPosition, obstacles, gameStatus, collisionCount, remainingSeconds,
+            levelIndex, onReset, onNextLevel, Modifier.fillMaxSize()
+        )
+        if (hudExpanded) {
+            Surface(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .fillMaxWidth(hudWidthFraction)
+                    .padding(top = 64.dp, end = 12.dp),
+                shape = RoundedCornerShape(20.dp),
+                color = Color.White.copy(alpha = 0.94f),
+                tonalElevation = 6.dp
+            ) {
+                GameHud(
+                    level, levelIndex, collisionCount,
+                    sensitivity, onSensitivityChange, onReset,
+                    Modifier.padding(12.dp)
+                )
+            }
         }
-    } else {
-        Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
-            GameHud(level, levelIndex, collisionCount, remainingSeconds, sensitivity, onSensitivityChange, onReset)
-            Spacer(Modifier.height(8.dp))
-            GameBoardWithResult(level, ballPosition, obstacles, gameStatus, collisionCount, remainingSeconds, levelIndex, onReset, onNextLevel, Modifier.weight(1f).fillMaxWidth())
+        Surface(
+            modifier = Modifier.align(Alignment.TopStart).padding(12.dp),
+            shape = RoundedCornerShape(14.dp),
+            color = Color(0xE633415F),
+            tonalElevation = 4.dp
+        ) {
+            Column(
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Text("TIME", style = MaterialTheme.typography.labelSmall, color = Color(0xFFCBD5EA))
+                Text(
+                    formatTime(remainingSeconds),
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = if (remainingSeconds <= 10) Color(0xFFFF8A80) else Color.White
+                )
+            }
+        }
+        Button(
+            onClick = { hudExpanded = !hudExpanded },
+            modifier = Modifier.align(Alignment.TopEnd).padding(12.dp),
+            colors = ButtonDefaults.buttonColors(
+                containerColor = Color(0xE633415F),
+                contentColor = Color.White
+            )
+        ) {
+            Text(if (hudExpanded) "Close" else "HUD")
         }
     }
 }
@@ -307,7 +346,6 @@ private fun GameHud(
     level: GameLevel,
     levelIndex: Int,
     hits: Int,
-    seconds: Int,
     sensitivity: Sensitivity,
     onSensitivityChange: (Sensitivity) -> Unit,
     onReset: () -> Unit,
@@ -316,7 +354,6 @@ private fun GameHud(
     Column(modifier, horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
         LevelBadge(level.name, levelIndex)
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            MetricCard("TIME", formatTime(seconds), Modifier.weight(1f), if (seconds <= 10) Color(0xFFB3261E) else Color(0xFF162039))
             MetricCard("HITS", hits.toString(), Modifier.weight(1f))
             TextButton(onClick = onReset) { Text("Reset") }
         }
@@ -390,9 +427,7 @@ private fun GameBoardWithResult(
     onNextLevel: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    BoxWithConstraints(modifier, contentAlignment = Alignment.Center) {
-        val boardSize = minOf(maxWidth, maxHeight)
-        Box(Modifier.size(boardSize), contentAlignment = Alignment.Center) {
+    Box(modifier, contentAlignment = Alignment.Center) {
             GameBoard(level, ballPosition, obstacles, Modifier.fillMaxSize())
             if (status != GameStatus.PLAYING) {
                 Surface(shape = RoundedCornerShape(24.dp), color = Color(0xF2FFFFFF), tonalElevation = 8.dp) {
@@ -405,7 +440,6 @@ private fun GameBoardWithResult(
                     }
                 }
             }
-        }
     }
 }
 
