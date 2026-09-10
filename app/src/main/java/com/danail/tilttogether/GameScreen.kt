@@ -124,11 +124,6 @@ fun GameScreen(modifier: Modifier = Modifier) {
                 .coerceAtMost(0.05f)
             previousFrameNanos = frameNanos
             levelElapsedSeconds += elapsedSeconds
-            if (ballIntersectsAnyObstacle(ballPosition, movingObstaclesAt(currentLevel, levelElapsedSeconds))) {
-                ballPosition = currentLevel.start
-                collisionCount++
-                tiltColliding = false
-            }
             val processed = processTilt(
                 pitchDelta = currentPitchDelta,
                 rollDelta = currentRollDelta,

@@ -26,16 +26,16 @@ internal val GAME_LEVELS = listOf(
         goal = BallPosition(0.86f, 0.84f),
         timeLimitSeconds = 60,
         obstacles = listOf(
-            Obstacle(0.05f, 0.30f, 0.68f, 0.37f),
-            Obstacle(0.32f, 0.54f, 0.95f, 0.61f),
-            Obstacle(0.05f, 0.78f, 0.70f, 0.85f)
+            Obstacle(0.05f, 0.30f, 0.60f, 0.37f),
+            Obstacle(0.40f, 0.54f, 0.95f, 0.61f),
+            Obstacle(0.05f, 0.78f, 0.62f, 0.85f)
         ),
         movingObstacles = listOf(
             MovingObstacle(
-                obstacle = Obstacle(0.43f, 0.40f, 0.54f, 0.48f),
+                obstacle = Obstacle(0.43f, 0.42f, 0.52f, 0.48f),
                 axis = MovementAxis.HORIZONTAL,
-                distance = 0.24f,
-                periodSeconds = 3.8f
+                distance = 0.30f,
+                periodSeconds = 4.5f
             )
         )
     ),
