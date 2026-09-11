@@ -16,9 +16,9 @@ internal val GAME_LEVELS = listOf(
         goal = BallPosition(0.82f, 0.82f),
         timeLimitSeconds = 45,
         obstacles = listOf(
-            Obstacle(0.32f, 0.06f, 0.39f, 0.56f),
+            Obstacle(0.32f, 0.06f, 0.39f, 0.57f),
             Obstacle(0.39f, 0.50f, 0.75f, 0.57f),
-            Obstacle(0.68f, 0.28f, 0.75f, 0.50f)
+            Obstacle(0.68f, 0.28f, 0.75f, 0.57f)
         )
     ),
     GameLevel(
@@ -46,15 +46,15 @@ internal val GAME_LEVELS = listOf(
         goal = BallPosition(0.88f, 0.82f),
         timeLimitSeconds = 70,
         obstacles = listOf(
-            Obstacle(0.27f, 0.05f, 0.34f, 0.68f),
-            Obstacle(0.47f, 0.32f, 0.54f, 0.95f),
-            Obstacle(0.67f, 0.05f, 0.74f, 0.68f)
+            Obstacle(0.27f, 0.00f, 0.34f, 0.68f),
+            Obstacle(0.47f, 0.32f, 0.54f, 1.00f),
+            Obstacle(0.67f, 0.00f, 0.74f, 0.68f)
         ),
         movingObstacles = listOf(
             MovingObstacle(
-                obstacle = Obstacle(0.34f, 0.18f, 0.47f, 0.25f),
+                obstacle = Obstacle(0.34f, 0.28f, 0.47f, 0.35f),
                 axis = MovementAxis.VERTICAL,
-                distance = 0.22f,
+                distance = 0.18f,
                 periodSeconds = 4.2f
             ),
             MovingObstacle(

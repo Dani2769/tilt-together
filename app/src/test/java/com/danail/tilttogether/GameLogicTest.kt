@@ -250,4 +250,42 @@ class GameLogicTest {
         assertEquals(1f, obstacles[1].right, 0f)
         assertEquals(0f, obstacles[2].left, 0f)
     }
+
+    @Test
+    fun axisRelayWallsDoNotLeaveBoundaryShortcuts() {
+        val obstacles = GAME_LEVELS[2].obstacles
+
+        assertEquals(0f, obstacles[0].top, 0f)
+        assertEquals(1f, obstacles[1].bottom, 0f)
+        assertEquals(0f, obstacles[2].top, 0f)
+    }
+
+    @Test
+    fun axisRelayMovingObstaclesStayInsideBoard() {
+        GAME_LEVELS[2].movingObstacles.forEach { moving ->
+            when (moving.axis) {
+                MovementAxis.HORIZONTAL -> {
+                    assertTrue(moving.obstacle.left - moving.distance >= 0f)
+                    assertTrue(moving.obstacle.right + moving.distance <= 1f)
+                }
+                MovementAxis.VERTICAL -> {
+                    assertTrue(moving.obstacle.top - moving.distance >= 0f)
+                    assertTrue(moving.obstacle.bottom + moving.distance <= 1f)
+                }
+            }
+        }
+    }
+
+    @Test
+    fun warmUpPillarsOverlapTheFullBaseThickness() {
+        val obstacles = GAME_LEVELS[0].obstacles
+        val leftPillar = obstacles[0]
+        val base = obstacles[1]
+        val rightPillar = obstacles[2]
+
+        assertEquals(base.bottom, leftPillar.bottom, 0f)
+        assertEquals(base.bottom, rightPillar.bottom, 0f)
+        assertTrue(leftPillar.right >= base.left)
+        assertTrue(rightPillar.left <= base.right)
+    }
 }

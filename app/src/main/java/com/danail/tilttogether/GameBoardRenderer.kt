@@ -70,7 +70,16 @@ fun GameBoard(
                 style = Stroke(width = 3.dp.toPx())
             )
 
-            obstacles.forEachIndexed { index, obstacle ->
+            data class RenderedObstacle(
+                val topLeft: Offset,
+                val obstacleSize: Size,
+                val moving: Boolean,
+                val topColor: Color,
+                val sideColor: Color,
+                val cornerRadius: CornerRadius
+            )
+
+            val renderedObstacles = obstacles.mapIndexed { index, obstacle ->
                 val topLeft = Offset(size.width * obstacle.left, size.height * obstacle.top)
                 val obstacleSize = Size(
                     size.width * (obstacle.right - obstacle.left),
@@ -79,31 +88,58 @@ fun GameBoard(
                 val moving = index >= level.obstacles.size
                 val topColor = if (moving) Color(0xFF28F0FF) else Color(0xFFFF3CAC)
                 val sideColor = if (moving) Color(0xFF087B98) else Color(0xFF8C145E)
+                RenderedObstacle(
+                    topLeft, obstacleSize, moving, topColor, sideColor,
+                    CornerRadius(if (moving) 7.dp.toPx() else 1.5.dp.toPx())
+                )
+            }
 
+            // Draw each depth layer for every wall before drawing the next layer.
+            // Connected rectangles therefore share one silhouette instead of
+            // casting shadows and rounded end caps on top of each other.
+            renderedObstacles.forEach { obstacle ->
                 drawRoundRect(
                     color = Color.Black.copy(alpha = 0.30f),
-                    topLeft = topLeft + Offset(3.dp.toPx(), wallDepth + 3.dp.toPx()),
-                    size = obstacleSize,
-                    cornerRadius = CornerRadius(7.dp.toPx())
+                    topLeft = obstacle.topLeft + Offset(3.dp.toPx(), wallDepth + 3.dp.toPx()),
+                    size = obstacle.obstacleSize,
+                    cornerRadius = obstacle.cornerRadius
                 )
+            }
+            renderedObstacles.forEach { obstacle ->
                 drawRoundRect(
-                    color = sideColor,
-                    topLeft = topLeft + Offset(0f, wallDepth),
-                    size = obstacleSize,
-                    cornerRadius = CornerRadius(7.dp.toPx())
+                    color = obstacle.sideColor,
+                    topLeft = obstacle.topLeft + Offset(0f, wallDepth),
+                    size = obstacle.obstacleSize,
+                    cornerRadius = obstacle.cornerRadius
                 )
-                drawRoundRect(
-                    brush = Brush.verticalGradient(listOf(topColor.copy(alpha = 0.95f), topColor)),
-                    topLeft = topLeft,
-                    size = obstacleSize,
-                    cornerRadius = CornerRadius(7.dp.toPx())
-                )
-                drawLine(
-                    color = Color.White.copy(alpha = 0.24f),
-                    start = topLeft + Offset(7.dp.toPx(), 3.dp.toPx()),
-                    end = Offset(topLeft.x + obstacleSize.width - 7.dp.toPx(), topLeft.y + 3.dp.toPx()),
-                    strokeWidth = 2.dp.toPx()
-                )
+            }
+            renderedObstacles.forEach { obstacle ->
+                if (obstacle.moving) {
+                    drawRoundRect(
+                        brush = Brush.verticalGradient(
+                            listOf(obstacle.topColor.copy(alpha = 0.88f), obstacle.topColor)
+                        ),
+                        topLeft = obstacle.topLeft,
+                        size = obstacle.obstacleSize,
+                        cornerRadius = obstacle.cornerRadius
+                    )
+                    drawLine(
+                        color = Color.White.copy(alpha = 0.32f),
+                        start = obstacle.topLeft + Offset(7.dp.toPx(), 3.dp.toPx()),
+                        end = Offset(
+                            obstacle.topLeft.x + obstacle.obstacleSize.width - 7.dp.toPx(),
+                            obstacle.topLeft.y + 3.dp.toPx()
+                        ),
+                        strokeWidth = 2.dp.toPx()
+                    )
+                } else {
+                    drawRoundRect(
+                        color = obstacle.topColor,
+                        topLeft = obstacle.topLeft,
+                        size = obstacle.obstacleSize,
+                        cornerRadius = obstacle.cornerRadius
+                    )
+                }
             }
 
             val ballCenter = Offset(size.width * ballPosition.x, size.height * ballPosition.y)
