@@ -8,6 +8,8 @@ import kotlin.math.sin
 internal const val BALL_RADIUS = 0.035f
 internal const val GOAL_RADIUS = 0.08f
 internal const val COLLECTIBLE_RADIUS = 0.04f
+internal const val CHECKPOINT_RADIUS = 0.055f
+internal const val DAMAGE_COOLDOWN_SECONDS = 1f
 internal const val MAX_HEALTH = 3
 
 fun movingObstaclesAt(level: GameLevel, elapsedSeconds: Float): List<Obstacle> =
@@ -47,6 +49,21 @@ fun collectibleIdsAt(
 
 fun isGoalUnlocked(level: GameLevel, collectedIds: Set<String>): Boolean =
     level.collectibles.all { it.id in collectedIds }
+
+fun checkpointAt(
+    position: BallPosition,
+    level: GameLevel,
+    boardAspectRatio: Float = 1f
+): Checkpoint? {
+    val safeAspectRatio = boardAspectRatio.coerceAtLeast(0.01f)
+    val xScale = max(safeAspectRatio, 1f)
+    val yScale = max(1f / safeAspectRatio, 1f)
+    return level.checkpoints.firstOrNull { checkpoint ->
+        val dx = (position.x - checkpoint.position.x) * xScale
+        val dy = (position.y - checkpoint.position.y) * yScale
+        dx * dx + dy * dy <= (BALL_RADIUS + CHECKPOINT_RADIUS) * (BALL_RADIUS + CHECKPOINT_RADIUS)
+    }
+}
 
 fun ballIntersectsAnyObstacle(
     position: BallPosition,

@@ -19,6 +19,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.unit.dp
+import kotlin.math.sin
 
 private val BoardTop = Color(0xFF0B0920)
 private val BoardEdge = Color(0xFF03020A)
@@ -31,6 +32,9 @@ fun GameBoard(
     obstacles: List<Obstacle> = level.obstacles,
     collectedIds: Set<String> = emptySet(),
     goalUnlocked: Boolean = isGoalUnlocked(level, collectedIds),
+    activeCheckpointId: String? = null,
+    animationSeconds: Float = 0f,
+    damageImmune: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val boardShape = RoundedCornerShape(22.dp)
@@ -54,6 +58,57 @@ fun GameBoard(
             val wallDepth = 7.dp.toPx()
 
             drawRect(color = BoardRim, style = Stroke(width = 4.dp.toPx()))
+
+            val hazardPulse = 0.48f + 0.22f * sin(animationSeconds * 5f)
+            level.hazards.forEach { hazard ->
+                val topLeft = Offset(size.width * hazard.bounds.left, size.height * hazard.bounds.top)
+                val hazardSize = Size(
+                    size.width * (hazard.bounds.right - hazard.bounds.left),
+                    size.height * (hazard.bounds.bottom - hazard.bounds.top)
+                )
+                drawRoundRect(
+                    color = Color(0xFFFF1744).copy(alpha = hazardPulse),
+                    topLeft = topLeft,
+                    size = hazardSize,
+                    cornerRadius = CornerRadius(5.dp.toPx())
+                )
+                drawRoundRect(
+                    color = Color(0xFFFF6B8A),
+                    topLeft = topLeft,
+                    size = hazardSize,
+                    cornerRadius = CornerRadius(5.dp.toPx()),
+                    style = Stroke(2.dp.toPx())
+                )
+                val stripeSpacing = 14.dp.toPx()
+                var stripeX = topLeft.x + stripeSpacing
+                while (stripeX < topLeft.x + hazardSize.width) {
+                    drawLine(
+                        Color(0xFFFFB3C1).copy(alpha = 0.35f),
+                        Offset(stripeX, topLeft.y),
+                        Offset(stripeX, topLeft.y + hazardSize.height),
+                        2.dp.toPx()
+                    )
+                    stripeX += stripeSpacing
+                }
+            }
+
+            level.checkpoints.forEach { checkpoint ->
+                val center = Offset(size.width * checkpoint.position.x, size.height * checkpoint.position.y)
+                val radius = size.minDimension * CHECKPOINT_RADIUS
+                val active = checkpoint.id == activeCheckpointId
+                drawCircle(Color(0x3328F0FF), radius * if (active) 1.45f else 1.15f, center)
+                drawCircle(
+                    color = if (active) Color(0xFF28F0FF) else Color(0xFF315A70),
+                    radius = radius,
+                    center = center,
+                    style = Stroke(if (active) 4.dp.toPx() else 2.dp.toPx())
+                )
+                drawCircle(
+                    color = if (active) Color(0xFFB9FAFF) else Color(0xFF183747),
+                    radius = radius * 0.38f,
+                    center = center
+                )
+            }
 
             // A dark lip and inner gradient make the goal appear recessed.
             val goalOuterColor = if (goalUnlocked) Color(0xFF43FF9C) else Color(0xFFFF3CAC)
@@ -197,6 +252,14 @@ fun GameBoard(
                 radius = ballRadius * 0.2f,
                 center = ballCenter - Offset(ballRadius * 0.32f, ballRadius * 0.35f)
             )
+            if (damageImmune) {
+                drawCircle(
+                    color = Color(0xFFFF5370).copy(alpha = 0.8f),
+                    radius = ballRadius * 1.35f,
+                    center = ballCenter,
+                    style = Stroke(3.dp.toPx())
+                )
+            }
         }
     }
 }

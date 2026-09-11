@@ -370,6 +370,33 @@ class GameLogicTest {
     }
 
     @Test
+    fun hazardsAreIntroducedOnlyInLaterLevels() {
+        assertTrue(GAME_LEVELS.take(3).all { it.hazards.isEmpty() })
+        assertEquals(1, GAME_LEVELS[3].hazards.size)
+        assertEquals(2, GAME_LEVELS[4].hazards.size)
+    }
+
+    @Test
+    fun levelFiveCheckpointActivatesOnContact() {
+        val level = GAME_LEVELS[4]
+        val checkpoint = level.checkpoints.single()
+
+        assertEquals(checkpoint, checkpointAt(checkpoint.position, level))
+        assertEquals(null, checkpointAt(level.start, level))
+    }
+
+    @Test
+    fun hazardBoundsDetectBallContact() {
+        val hazard = GAME_LEVELS[3].hazards.single()
+        val center = BallPosition(
+            (hazard.bounds.left + hazard.bounds.right) / 2f,
+            (hazard.bounds.top + hazard.bounds.bottom) / 2f
+        )
+
+        assertTrue(ballIntersectsAnyObstacle(center, listOf(hazard.bounds)))
+    }
+
+    @Test
     fun goalRemainsLockedUntilEveryKeyIsCollected() {
         val level = GAME_LEVELS[2]
 

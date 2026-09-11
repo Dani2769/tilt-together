@@ -59,6 +59,9 @@ fun GameScreen(
     var collisionCount by remember { mutableStateOf(0) }
     var remainingHealth by remember { mutableStateOf(MAX_HEALTH) }
     var collectedIds by remember { mutableStateOf(emptySet<String>()) }
+    var activeCheckpointId by remember { mutableStateOf<String?>(null) }
+    var respawnPosition by remember { mutableStateOf(currentLevel.start) }
+    var damageCooldownRemaining by remember { mutableStateOf(0f) }
     var remainingSeconds by remember { mutableStateOf(currentLevel.timeLimitSeconds) }
     var levelElapsedSeconds by remember { mutableStateOf(0f) }
     var boardAspectRatio by remember { mutableStateOf(1f) }
@@ -113,6 +116,19 @@ fun GameScreen(
         }
     }
 
+    fun applyDamageAndRespawn(): Boolean {
+        if (gameStatus != GameStatus.PLAYING || damageCooldownRemaining > 0f) return false
+        ballPosition = respawnPosition
+        collisionCount++
+        val damage = takeDamage(remainingHealth, gameStatus)
+        remainingHealth = damage.remainingHealth
+        gameStatus = damage.status
+        damageCooldownRemaining = DAMAGE_COOLDOWN_SECONDS
+        tiltColliding = false
+        if (vibrationEnabled) view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+        return true
+    }
+
     fun move(dx: Float, dy: Float, continuous: Boolean = false) {
         if (gameStatus != GameStatus.PLAYING) return
         val liveMovingObstacles = movingObstaclesAt(currentLevel, levelElapsedSeconds)
@@ -122,15 +138,8 @@ fun GameScreen(
                 dy,
                 liveMovingObstacles,
                 boardAspectRatio
-            )
+            ) && applyDamageAndRespawn()
         ) {
-            ballPosition = currentLevel.start
-            collisionCount++
-            val damage = takeDamage(remainingHealth, gameStatus)
-            remainingHealth = damage.remainingHealth
-            gameStatus = damage.status
-            tiltColliding = false
-            if (vibrationEnabled) view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
             return
         }
         val result = tryMoveBall(
@@ -141,6 +150,16 @@ fun GameScreen(
             boardAspectRatio
         )
         ballPosition = result.position
+        if (ballIntersectsAnyObstacle(
+                result.position,
+                currentLevel.hazards.map { it.bounds },
+                boardAspectRatio
+            ) && applyDamageAndRespawn()
+        ) return
+        checkpointAt(result.position, currentLevel, boardAspectRatio)?.let { checkpoint ->
+            activeCheckpointId = checkpoint.id
+            respawnPosition = checkpoint.position
+        }
         val updatedCollectedIds = collectedIds + collectibleIdsAt(result.position, currentLevel, boardAspectRatio)
         collectedIds = updatedCollectedIds
         if (result.collided && (!continuous || !tiltColliding)) collisionCount++
@@ -167,15 +186,11 @@ fun GameScreen(
                 .coerceAtMost(0.05f)
             previousFrameNanos = frameNanos
             levelElapsedSeconds += elapsedSeconds
+            damageCooldownRemaining = (damageCooldownRemaining - elapsedSeconds).coerceAtLeast(0f)
             val liveMovingObstacles = movingObstaclesAt(currentLevel, levelElapsedSeconds)
-            if (ballIntersectsAnyObstacle(ballPosition, liveMovingObstacles, boardAspectRatio)) {
-                ballPosition = currentLevel.start
-                collisionCount++
-                val damage = takeDamage(remainingHealth, gameStatus)
-                remainingHealth = damage.remainingHealth
-                gameStatus = damage.status
-                if (vibrationEnabled) view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
-                tiltColliding = false
+            if (ballIntersectsAnyObstacle(ballPosition, liveMovingObstacles, boardAspectRatio) &&
+                applyDamageAndRespawn()
+            ) {
                 continue
             }
             val processed = processTilt(
@@ -202,6 +217,9 @@ fun GameScreen(
         collisionCount = 0
         remainingHealth = MAX_HEALTH
         collectedIds = emptySet()
+        activeCheckpointId = null
+        respawnPosition = currentLevel.start
+        damageCooldownRemaining = 0f
         remainingSeconds = currentLevel.timeLimitSeconds
         levelElapsedSeconds = 0f
         gameStatus = GameStatus.PLAYING
@@ -217,6 +235,9 @@ fun GameScreen(
         collisionCount = 0
         remainingHealth = MAX_HEALTH
         collectedIds = emptySet()
+        activeCheckpointId = null
+        respawnPosition = nextLevel.start
+        damageCooldownRemaining = 0f
         remainingSeconds = nextLevel.timeLimitSeconds
         levelElapsedSeconds = 0f
         gameStatus = GameStatus.PLAYING
@@ -287,6 +308,9 @@ fun GameScreen(
                 collisionCount = collisionCount,
                 remainingHealth = remainingHealth,
                 collectedIds = collectedIds,
+                activeCheckpointId = activeCheckpointId,
+                levelElapsedSeconds = levelElapsedSeconds,
+                damageImmune = damageCooldownRemaining > 0f,
                 remainingSeconds = remainingSeconds,
                 gameStatus = gameStatus,
                 obstacles = obstaclesAt(currentLevel, levelElapsedSeconds),
@@ -389,6 +413,9 @@ private fun GameplayLayout(
     collisionCount: Int,
     remainingHealth: Int,
     collectedIds: Set<String>,
+    activeCheckpointId: String?,
+    levelElapsedSeconds: Float,
+    damageImmune: Boolean,
     remainingSeconds: Int,
     gameStatus: GameStatus,
     obstacles: List<Obstacle>,
@@ -406,7 +433,8 @@ private fun GameplayLayout(
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val hudWidthFraction = if (maxWidth > maxHeight) 0.44f else 0.92f
         GameBoardWithResult(
-            level, ballPosition, obstacles, collectedIds, gameStatus, collisionCount, remainingSeconds,
+            level, ballPosition, obstacles, collectedIds, activeCheckpointId, levelElapsedSeconds,
+            damageImmune, gameStatus, collisionCount, remainingSeconds,
             remainingHealth, levelIndex, onReset, onNextLevel, Modifier.fillMaxSize()
         )
         if (hudExpanded) {
@@ -590,6 +618,9 @@ private fun GameBoardWithResult(
     ballPosition: BallPosition,
     obstacles: List<Obstacle>,
     collectedIds: Set<String>,
+    activeCheckpointId: String?,
+    levelElapsedSeconds: Float,
+    damageImmune: Boolean,
     status: GameStatus,
     hits: Int,
     seconds: Int,
@@ -606,6 +637,9 @@ private fun GameBoardWithResult(
                 obstacles = obstacles,
                 collectedIds = collectedIds,
                 goalUnlocked = isGoalUnlocked(level, collectedIds),
+                activeCheckpointId = activeCheckpointId,
+                animationSeconds = levelElapsedSeconds,
+                damageImmune = damageImmune,
                 modifier = Modifier.fillMaxSize()
             )
             if (status != GameStatus.PLAYING) {

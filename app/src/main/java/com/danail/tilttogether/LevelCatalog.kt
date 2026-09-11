@@ -67,7 +67,10 @@ internal val GAME_LEVELS = listOf(
             MovingObstacle(Obstacle(0.32f, 0.67f, 0.46f, 0.74f), MovementAxis.HORIZONTAL, 0.17f, 4.6f),
             MovingObstacle(Obstacle(0.54f, 0.25f, 0.68f, 0.32f), MovementAxis.HORIZONTAL, 0.17f, 3.8f, 0.5f)
         ),
-        collectibles = listOf(Collectible("gates-key", BallPosition(0.50f, 0.50f)))
+        collectibles = listOf(Collectible("gates-key", BallPosition(0.50f, 0.50f))),
+        hazards = listOf(
+            HazardZone("gates-hazard", Obstacle(0.40f, 0.59f, 0.60f, 0.68f))
+        )
     ),
     GameLevel(
         name = "Cross Current",
@@ -88,6 +91,13 @@ internal val GAME_LEVELS = listOf(
         collectibles = listOf(
             Collectible("current-key-top", BallPosition(0.78f, 0.18f)),
             Collectible("current-key-bottom", BallPosition(0.25f, 0.82f))
+        ),
+        hazards = listOf(
+            HazardZone("current-hazard-left", Obstacle(0.08f, 0.56f, 0.20f, 0.72f)),
+            HazardZone("current-hazard-right", Obstacle(0.70f, 0.56f, 0.82f, 0.72f))
+        ),
+        checkpoints = listOf(
+            Checkpoint("current-checkpoint", BallPosition(0.50f, 0.50f))
         )
     )
 )
