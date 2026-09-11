@@ -86,8 +86,14 @@ fun movingObstaclesAt(level: GameLevel, elapsedSeconds: Float): List<Obstacle> =
 fun obstaclesAt(level: GameLevel, elapsedSeconds: Float): List<Obstacle> =
     level.obstacles + movingObstaclesAt(level, elapsedSeconds)
 
-fun ballIntersectsAnyObstacle(position: BallPosition, obstacles: List<Obstacle>): Boolean =
-    obstacles.any { circleIntersectsObstacle(position, it) }
+fun ballIntersectsAnyObstacle(
+    position: BallPosition,
+    obstacles: List<Obstacle>,
+    boardAspectRatio: Float = 1f
+): Boolean {
+    val (radiusX, radiusY) = normalizedBallRadii(boardAspectRatio)
+    return obstacles.any { ellipseIntersectsObstacle(position, it, radiusX, radiusY) }
+}
 
 fun nextLevelIndex(currentIndex: Int, levelCount: Int): Int {
     require(levelCount > 0) { "A game must contain at least one level" }

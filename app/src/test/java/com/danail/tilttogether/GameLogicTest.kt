@@ -212,4 +212,18 @@ class GameLogicTest {
 
         assertFalse(result.collided)
     }
+
+    @Test
+    fun movingObstacleContactIsDetectedInLandscape() {
+        val obstacle = Obstacle(0.40f, 0.40f, 0.50f, 0.50f)
+        val ballBesideItsVisibleEdge = BallPosition(0.50f + BALL_RADIUS / 2f, 0.45f)
+
+        assertTrue(
+            ballIntersectsAnyObstacle(
+                position = ballBesideItsVisibleEdge,
+                obstacles = listOf(obstacle),
+                boardAspectRatio = 2f
+            )
+        )
+    }
 }
