@@ -226,4 +226,28 @@ class GameLogicTest {
             )
         )
     }
+
+    @Test
+    fun damageRemovesOneHealthDuringGameplay() {
+        assertEquals(DamageResult(2, GameStatus.PLAYING), takeDamage(3, GameStatus.PLAYING))
+    }
+
+    @Test
+    fun finalHealthPointEndsTheRound() {
+        assertEquals(DamageResult(0, GameStatus.LOST), takeDamage(1, GameStatus.PLAYING))
+    }
+
+    @Test
+    fun damageDoesNotContinueAfterRoundEnds() {
+        assertEquals(DamageResult(2, GameStatus.WON), takeDamage(2, GameStatus.WON))
+    }
+
+    @Test
+    fun zigzagWallsDoNotLeaveUnintendedSideChannels() {
+        val obstacles = GAME_LEVELS[1].obstacles
+
+        assertEquals(0f, obstacles[0].left, 0f)
+        assertEquals(1f, obstacles[1].right, 0f)
+        assertEquals(0f, obstacles[2].left, 0f)
+    }
 }

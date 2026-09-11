@@ -47,6 +47,7 @@ fun GameScreen(modifier: Modifier = Modifier) {
     val currentLevel = GAME_LEVELS[currentLevelIndex]
     var ballPosition by remember { mutableStateOf(currentLevel.start) }
     var collisionCount by remember { mutableStateOf(0) }
+    var remainingHealth by remember { mutableStateOf(MAX_HEALTH) }
     var remainingSeconds by remember { mutableStateOf(currentLevel.timeLimitSeconds) }
     var levelElapsedSeconds by remember { mutableStateOf(0f) }
     var boardAspectRatio by remember { mutableStateOf(1f) }
@@ -132,6 +133,9 @@ fun GameScreen(modifier: Modifier = Modifier) {
             if (ballIntersectsAnyObstacle(ballPosition, liveMovingObstacles, boardAspectRatio)) {
                 ballPosition = currentLevel.start
                 collisionCount++
+                val damage = takeDamage(remainingHealth, gameStatus)
+                remainingHealth = damage.remainingHealth
+                gameStatus = damage.status
                 tiltColliding = false
                 continue
             }
@@ -157,6 +161,7 @@ fun GameScreen(modifier: Modifier = Modifier) {
     fun reset() {
         ballPosition = currentLevel.start
         collisionCount = 0
+        remainingHealth = MAX_HEALTH
         remainingSeconds = currentLevel.timeLimitSeconds
         levelElapsedSeconds = 0f
         gameStatus = GameStatus.PLAYING
@@ -169,6 +174,7 @@ fun GameScreen(modifier: Modifier = Modifier) {
         val nextLevel = GAME_LEVELS[nextIndex]
         ballPosition = nextLevel.start
         collisionCount = 0
+        remainingHealth = MAX_HEALTH
         remainingSeconds = nextLevel.timeLimitSeconds
         levelElapsedSeconds = 0f
         gameStatus = GameStatus.PLAYING
@@ -236,6 +242,7 @@ fun GameScreen(modifier: Modifier = Modifier) {
                 levelIndex = currentLevelIndex,
                 ballPosition = ballPosition,
                 collisionCount = collisionCount,
+                remainingHealth = remainingHealth,
                 remainingSeconds = remainingSeconds,
                 gameStatus = gameStatus,
                 obstacles = obstaclesAt(currentLevel, levelElapsedSeconds),
@@ -325,6 +332,7 @@ private fun GameplayLayout(
     levelIndex: Int,
     ballPosition: BallPosition,
     collisionCount: Int,
+    remainingHealth: Int,
     remainingSeconds: Int,
     gameStatus: GameStatus,
     obstacles: List<Obstacle>,
@@ -338,7 +346,7 @@ private fun GameplayLayout(
         val hudWidthFraction = if (maxWidth > maxHeight) 0.44f else 0.92f
         GameBoardWithResult(
             level, ballPosition, obstacles, gameStatus, collisionCount, remainingSeconds,
-            levelIndex, onReset, onNextLevel, Modifier.fillMaxSize()
+            remainingHealth, levelIndex, onReset, onNextLevel, Modifier.fillMaxSize()
         )
         if (hudExpanded) {
             Surface(
@@ -357,23 +365,36 @@ private fun GameplayLayout(
                 )
             }
         }
-        Surface(
+        Row(
             modifier = Modifier.align(Alignment.TopStart).padding(12.dp),
-            shape = RoundedCornerShape(14.dp),
-            color = Color(0xE015112B),
-            tonalElevation = 4.dp
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Column(
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                Text("TIME", style = MaterialTheme.typography.labelSmall, color = Color(0xFF28F0FF))
-                Text(
-                    formatTime(remainingSeconds),
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.ExtraBold,
-                    color = if (remainingSeconds <= 10) Color(0xFFFF5370) else Color(0xFFF7F4FF)
-                )
+            Surface(shape = RoundedCornerShape(14.dp), color = Color(0xE015112B), tonalElevation = 4.dp) {
+                Column(
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Text("TIME", style = MaterialTheme.typography.labelSmall, color = Color(0xFF28F0FF))
+                    Text(
+                        formatTime(remainingSeconds),
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = if (remainingSeconds <= 10) Color(0xFFFF5370) else Color(0xFFF7F4FF)
+                    )
+                }
+            }
+            Surface(shape = RoundedCornerShape(14.dp), color = Color(0xE015112B), tonalElevation = 4.dp) {
+                Column(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Text("HEALTH", style = MaterialTheme.typography.labelSmall, color = Color(0xFFFF3CAC))
+                    Text(
+                        "♥".repeat(remainingHealth) + "♡".repeat(MAX_HEALTH - remainingHealth),
+                        style = MaterialTheme.typography.titleLarge,
+                        color = Color(0xFFFF3CAC)
+                    )
+                }
             }
         }
         Button(
@@ -470,6 +491,7 @@ private fun GameBoardWithResult(
     status: GameStatus,
     hits: Int,
     seconds: Int,
+    remainingHealth: Int,
     levelIndex: Int,
     onReset: () -> Unit,
     onNextLevel: () -> Unit,
@@ -480,7 +502,12 @@ private fun GameBoardWithResult(
             if (status != GameStatus.PLAYING) {
                 Surface(shape = RoundedCornerShape(24.dp), color = Color(0xF215112B), tonalElevation = 8.dp) {
                     Column(Modifier.padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text(if (status == GameStatus.WON) "Level complete!" else "Time's up", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.ExtraBold, color = Color(0xFF43FF9C))
+                        Text(
+                            if (status == GameStatus.WON) "Level complete!" else if (remainingHealth == 0) "No lives left" else "Time's up",
+                            style = MaterialTheme.typography.headlineSmall,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = if (status == GameStatus.WON) Color(0xFF43FF9C) else Color(0xFFFF5370)
+                        )
                         Text(if (status == GameStatus.WON) "${formatTime(seconds)} left  •  $hits hits" else "Try the level again", color = Color(0xFFB8B2D8))
                         Button(onClick = if (status == GameStatus.WON) onNextLevel else onReset) {
                             Text(if (status == GameStatus.WON) if (levelIndex < GAME_LEVELS.lastIndex) "Next level" else "Back to level 1" else "Try again")

@@ -53,3 +53,5 @@ enum class GameStatus {
 }
 
 data class RoundClock(val remainingSeconds: Int, val status: GameStatus)
+
+data class DamageResult(val remainingHealth: Int, val status: GameStatus)

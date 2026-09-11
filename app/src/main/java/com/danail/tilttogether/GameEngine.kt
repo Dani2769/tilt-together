@@ -7,6 +7,7 @@ import kotlin.math.sin
 
 internal const val BALL_RADIUS = 0.035f
 internal const val GOAL_RADIUS = 0.08f
+internal const val MAX_HEALTH = 3
 
 internal val GAME_LEVELS = listOf(
     GameLevel(
@@ -26,9 +27,9 @@ internal val GAME_LEVELS = listOf(
         goal = BallPosition(0.86f, 0.84f),
         timeLimitSeconds = 60,
         obstacles = listOf(
-            Obstacle(0.05f, 0.30f, 0.60f, 0.37f),
-            Obstacle(0.40f, 0.54f, 0.95f, 0.61f),
-            Obstacle(0.05f, 0.78f, 0.62f, 0.85f)
+            Obstacle(0.00f, 0.30f, 0.60f, 0.37f),
+            Obstacle(0.40f, 0.54f, 1.00f, 0.61f),
+            Obstacle(0.00f, 0.78f, 0.62f, 0.85f)
         ),
         movingObstacles = listOf(
             MovingObstacle(
@@ -110,6 +111,17 @@ fun tickRound(remainingSeconds: Int, status: GameStatus): RoundClock {
     val nextSeconds = (remainingSeconds - 1).coerceAtLeast(0)
     val nextStatus = if (nextSeconds == 0) GameStatus.LOST else GameStatus.PLAYING
     return RoundClock(nextSeconds, nextStatus)
+}
+
+fun takeDamage(remainingHealth: Int, status: GameStatus): DamageResult {
+    if (status != GameStatus.PLAYING || remainingHealth <= 0) {
+        return DamageResult(remainingHealth.coerceAtLeast(0), status)
+    }
+    val nextHealth = (remainingHealth - 1).coerceAtLeast(0)
+    return DamageResult(
+        remainingHealth = nextHealth,
+        status = if (nextHealth == 0) GameStatus.LOST else GameStatus.PLAYING
+    )
 }
 
 fun formatTime(totalSeconds: Int): String {
