@@ -1,6 +1,7 @@
 package com.danail.tilttogether
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -33,6 +34,7 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
@@ -185,7 +187,11 @@ fun GameScreen(modifier: Modifier = Modifier) {
     BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
-            .background(Color(0xFFF1F4FA))
+            .background(
+                Brush.verticalGradient(
+                    listOf(Color(0xFF09051B), Color(0xFF120A2D), Color(0xFF05030E))
+                )
+            )
     ) {
         val onCalibrate = {
             calibrationPitchSamples.clear()
@@ -250,9 +256,11 @@ private fun CalibrationScreen(
 ) {
     Box(Modifier.fillMaxSize().padding(16.dp), contentAlignment = Alignment.Center) {
         Surface(
-            modifier = Modifier.fillMaxWidth(if (isLandscape) 0.58f else 1f),
+            modifier = Modifier
+                .fillMaxWidth(if (isLandscape) 0.58f else 1f)
+                .border(1.dp, Color(0xFF8B5CFF), RoundedCornerShape(28.dp)),
             shape = RoundedCornerShape(28.dp),
-            color = Color.White,
+            color = Color(0xFF15112B),
             tonalElevation = 4.dp
         ) {
             Column(
@@ -268,19 +276,19 @@ private fun CalibrationScreen(
                     "Ready to tilt?",
                     style = if (isLandscape) MaterialTheme.typography.titleLarge else MaterialTheme.typography.headlineMedium,
                     fontWeight = FontWeight.ExtraBold,
-                    color = Color(0xFF162039)
+                    color = Color(0xFFF7F4FF)
                 )
                 Text(
                     if (isCalibrating) "Keep the phone still and level." else "Hold the phone comfortably, then calibrate. The timer starts when calibration finishes.",
                     style = if (isLandscape) MaterialTheme.typography.bodySmall else MaterialTheme.typography.bodyMedium,
-                    color = Color(0xFF596377),
+                    color = Color(0xFFB8B2D8),
                     maxLines = 2
                 )
-                if (isCalibrating) CircularProgressIndicator(color = Color(0xFF496EF2))
+                if (isCalibrating) CircularProgressIndicator(color = Color(0xFF28F0FF))
                 Text(
                     if (sensorAvailable) "Pitch %.1f°  •  Roll %.1f°".format(rawPitch, rawRoll) else "Rotation sensor unavailable",
                     style = MaterialTheme.typography.labelLarge,
-                    color = if (sensorAvailable) Color(0xFF596377) else Color(0xFFB3261E)
+                    color = if (sensorAvailable) Color(0xFF43FF9C) else Color(0xFFFF5370)
                 )
                 SensitivitySelector(sensitivity, onSensitivityChange, compact = isLandscape)
                 Button(
@@ -288,10 +296,10 @@ private fun CalibrationScreen(
                     enabled = sensorAvailable && !isCalibrating,
                     modifier = Modifier.fillMaxWidth().height(if (isLandscape) 44.dp else 48.dp),
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = Color(0xFF496EF2),
-                        contentColor = Color.White,
-                        disabledContainerColor = Color(0xFF9EACE0),
-                        disabledContentColor = Color.White
+                        containerColor = Color(0xFFFF3CAC),
+                        contentColor = Color(0xFF09051B),
+                        disabledContainerColor = Color(0xFF4A416A),
+                        disabledContentColor = Color(0xFFB8B2D8)
                     )
                 ) {
                     Text(
@@ -332,7 +340,7 @@ private fun GameplayLayout(
                     .fillMaxWidth(hudWidthFraction)
                     .padding(top = 64.dp, end = 12.dp),
                 shape = RoundedCornerShape(20.dp),
-                color = Color.White.copy(alpha = 0.94f),
+                color = Color(0xF015112B),
                 tonalElevation = 6.dp
             ) {
                 GameHud(
@@ -345,19 +353,19 @@ private fun GameplayLayout(
         Surface(
             modifier = Modifier.align(Alignment.TopStart).padding(12.dp),
             shape = RoundedCornerShape(14.dp),
-            color = Color(0xE633415F),
+            color = Color(0xE015112B),
             tonalElevation = 4.dp
         ) {
             Column(
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                Text("TIME", style = MaterialTheme.typography.labelSmall, color = Color(0xFFCBD5EA))
+                Text("TIME", style = MaterialTheme.typography.labelSmall, color = Color(0xFF28F0FF))
                 Text(
                     formatTime(remainingSeconds),
                     style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.ExtraBold,
-                    color = if (remainingSeconds <= 10) Color(0xFFFF8A80) else Color.White
+                    color = if (remainingSeconds <= 10) Color(0xFFFF5370) else Color(0xFFF7F4FF)
                 )
             }
         }
@@ -365,8 +373,8 @@ private fun GameplayLayout(
             onClick = { hudExpanded = !hudExpanded },
             modifier = Modifier.align(Alignment.TopEnd).padding(12.dp),
             colors = ButtonDefaults.buttonColors(
-                containerColor = Color(0xE633415F),
-                contentColor = Color.White
+                containerColor = Color(0xE0211A42),
+                contentColor = Color(0xFF28F0FF)
             )
         ) {
             Text(if (hudExpanded) "Close" else "HUD")
@@ -406,9 +414,9 @@ private fun SensitivitySelector(
         verticalArrangement = Arrangement.spacedBy(4.dp)
     ) {
         if (!compact) {
-            Text("Sensitivity", style = MaterialTheme.typography.labelMedium, color = Color(0xFF596377))
+            Text("Sensitivity", style = MaterialTheme.typography.labelMedium, color = Color(0xFFB8B2D8))
         }
-        Surface(shape = RoundedCornerShape(14.dp), color = Color(0xFFE8ECF7)) {
+        Surface(shape = RoundedCornerShape(14.dp), color = Color(0xFF211A42)) {
             Row(
                 modifier = Modifier.padding(3.dp),
                 horizontalArrangement = Arrangement.spacedBy(3.dp)
@@ -418,8 +426,8 @@ private fun SensitivitySelector(
                     TextButton(
                         onClick = { onSensitivityChange(option) },
                         colors = ButtonDefaults.textButtonColors(
-                            containerColor = if (selected) Color(0xFF496EF2) else Color.Transparent,
-                            contentColor = if (selected) Color.White else Color(0xFF33415F)
+                            containerColor = if (selected) Color(0xFF28F0FF) else Color.Transparent,
+                            contentColor = if (selected) Color(0xFF070516) else Color(0xFFF7F4FF)
                         ),
                         shape = RoundedCornerShape(11.dp)
                     ) {
@@ -436,13 +444,13 @@ private fun SensitivitySelector(
 
 @Composable
 private fun LevelBadge(levelName: String, levelIndex: Int) {
-    Surface(shape = RoundedCornerShape(50), color = Color(0xFFE4E9FF)) {
+    Surface(shape = RoundedCornerShape(50), color = Color(0xFF211A42)) {
         Text(
             "LEVEL ${levelIndex + 1} OF ${GAME_LEVELS.size}  •  ${levelName.uppercase()}",
             Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
             style = MaterialTheme.typography.labelMedium,
             fontWeight = FontWeight.Bold,
-            color = Color(0xFF3F51C5)
+            color = Color(0xFF28F0FF)
         )
     }
 }
@@ -463,10 +471,10 @@ private fun GameBoardWithResult(
     Box(modifier, contentAlignment = Alignment.Center) {
             GameBoard(level, ballPosition, obstacles, Modifier.fillMaxSize())
             if (status != GameStatus.PLAYING) {
-                Surface(shape = RoundedCornerShape(24.dp), color = Color(0xF2FFFFFF), tonalElevation = 8.dp) {
+                Surface(shape = RoundedCornerShape(24.dp), color = Color(0xF215112B), tonalElevation = 8.dp) {
                     Column(Modifier.padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text(if (status == GameStatus.WON) "Level complete!" else "Time's up", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.ExtraBold, color = Color(0xFF162039))
-                        Text(if (status == GameStatus.WON) "${formatTime(seconds)} left  •  $hits hits" else "Try the level again", color = Color(0xFF596377))
+                        Text(if (status == GameStatus.WON) "Level complete!" else "Time's up", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.ExtraBold, color = Color(0xFF43FF9C))
+                        Text(if (status == GameStatus.WON) "${formatTime(seconds)} left  •  $hits hits" else "Try the level again", color = Color(0xFFB8B2D8))
                         Button(onClick = if (status == GameStatus.WON) onNextLevel else onReset) {
                             Text(if (status == GameStatus.WON) if (levelIndex < GAME_LEVELS.lastIndex) "Next level" else "Back to level 1" else "Try again")
                         }

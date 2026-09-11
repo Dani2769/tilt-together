@@ -19,9 +19,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.unit.dp
 
-private val BoardTop = Color(0xFF182640)
-private val BoardEdge = Color(0xFF091221)
-private val BoardRim = Color(0xFF536482)
+private val BoardTop = Color(0xFF0B0920)
+private val BoardEdge = Color(0xFF03020A)
+private val BoardRim = Color(0xFF28F0FF)
 
 @Composable
 fun GameBoard(
@@ -42,7 +42,7 @@ fun GameBoard(
             Modifier
                 .fillMaxSize()
                 .background(BoardTop, boardShape)
-                .border(2.dp, Color(0xFF344667), boardShape)
+                .border(2.dp, Color(0xFF8B5CFF), boardShape)
         )
         Canvas(Modifier.fillMaxSize().padding(12.dp)) {
             val ballRadius = size.minDimension * BALL_RADIUS
@@ -56,7 +56,7 @@ fun GameBoard(
             drawCircle(Color.Black.copy(alpha = 0.38f), goalRadius * 1.12f, goalCenter + Offset(0f, 3.dp.toPx()))
             drawCircle(
                 brush = Brush.radialGradient(
-                    colors = listOf(Color(0xFF173F39), Color(0xFF209A68), Color(0xFF46D78C)),
+                    colors = listOf(Color(0xFF09261C), Color(0xFF0B8F55), Color(0xFF43FF9C)),
                     center = goalCenter - Offset(goalRadius * 0.25f, goalRadius * 0.25f),
                     radius = goalRadius * 1.25f
                 ),
@@ -64,7 +64,7 @@ fun GameBoard(
                 center = goalCenter
             )
             drawCircle(
-                color = Color(0xFFB7F5D5).copy(alpha = 0.8f),
+                color = Color(0xFFB5FFD7).copy(alpha = 0.9f),
                 radius = goalRadius * 0.62f,
                 center = goalCenter,
                 style = Stroke(width = 3.dp.toPx())
@@ -77,8 +77,8 @@ fun GameBoard(
                     size.height * (obstacle.bottom - obstacle.top)
                 )
                 val moving = index >= level.obstacles.size
-                val topColor = if (moving) Color(0xFFFFA94D) else Color(0xFFE76873)
-                val sideColor = if (moving) Color(0xFFB85A13) else Color(0xFF8F2E42)
+                val topColor = if (moving) Color(0xFF28F0FF) else Color(0xFFFF3CAC)
+                val sideColor = if (moving) Color(0xFF087B98) else Color(0xFF8C145E)
 
                 drawRoundRect(
                     color = Color.Black.copy(alpha = 0.30f),
@@ -114,7 +114,7 @@ fun GameBoard(
             )
             drawCircle(
                 brush = Brush.radialGradient(
-                    colors = listOf(Color(0xFFFFF0B8), Color(0xFFFFC857), Color(0xFFC9780B)),
+                    colors = listOf(Color(0xFFFFFFC2), Color(0xFFFFE45E), Color(0xFFFF8A00)),
                     center = ballCenter - Offset(ballRadius * 0.35f, ballRadius * 0.42f),
                     radius = ballRadius * 1.45f
                 ),
