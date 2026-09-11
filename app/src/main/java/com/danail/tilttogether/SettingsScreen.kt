@@ -1,0 +1,107 @@
+package com.danail.tilttogether
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+
+@Composable
+fun SettingsScreen(
+    settings: PlayerSettings,
+    onSettingsChange: (PlayerSettings) -> Unit,
+    onResetProgress: () -> Unit,
+    onBack: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    var confirmReset by remember { mutableStateOf(false) }
+    Column(
+        modifier
+            .fillMaxSize()
+            .background(Brush.verticalGradient(listOf(Color(0xFF09051B), Color(0xFF160A35), Color(0xFF05030E))))
+            .padding(20.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            TextButton(onClick = onBack) { Text("← Lobby") }
+            Text("SETTINGS", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Black, color = Color(0xFF28F0FF))
+        }
+        Spacer(Modifier.height(18.dp))
+        Surface(
+            modifier = Modifier.fillMaxWidth().border(1.dp, Color(0xFF8B5CFF), RoundedCornerShape(20.dp)),
+            shape = RoundedCornerShape(20.dp),
+            color = Color(0xF015112B)
+        ) {
+            Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
+                Text("DEFAULT SENSITIVITY", color = Color(0xFFFF3CAC), fontWeight = FontWeight.Bold)
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Sensitivity.entries.forEach { option ->
+                        Button(
+                            onClick = { onSettingsChange(settings.copy(sensitivity = option)) },
+                            modifier = Modifier.weight(1f),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = if (settings.sensitivity == option) Color(0xFF28F0FF) else Color(0xFF211A42),
+                                contentColor = if (settings.sensitivity == option) Color(0xFF070516) else Color(0xFFF7F4FF)
+                            )
+                        ) { Text(option.label) }
+                    }
+                }
+                SettingSwitch("Collision vibration", settings.vibrationEnabled) {
+                    onSettingsChange(settings.copy(vibrationEnabled = it))
+                }
+                SettingSwitch("Keep screen awake while playing", settings.keepScreenAwake) {
+                    onSettingsChange(settings.copy(keepScreenAwake = it))
+                }
+                Button(
+                    onClick = { confirmReset = true },
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF5A1736), contentColor = Color(0xFFFF9DBF))
+                ) { Text("RESET SAVED PROGRESS") }
+            }
+        }
+    }
+    if (confirmReset) {
+        AlertDialog(
+            onDismissRequest = { confirmReset = false },
+            title = { Text("Reset progress?") },
+            text = { Text("All completed levels and personal records will be removed. Settings will be kept.") },
+            confirmButton = {
+                TextButton(onClick = { confirmReset = false; onResetProgress() }) { Text("Reset") }
+            },
+            dismissButton = { TextButton(onClick = { confirmReset = false }) { Text("Cancel") } }
+        )
+    }
+}
+
+@Composable
+private fun SettingSwitch(label: String, checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+        Text(label, color = Color(0xFFF7F4FF))
+        Switch(checked = checked, onCheckedChange = onCheckedChange)
+    }
+}

@@ -67,3 +67,9 @@ data class GameProgress(
     val lastPlayedLevelIndex: Int = 0,
     val levels: List<LevelProgress> = List(GAME_LEVELS.size) { LevelProgress() }
 )
+
+data class PlayerSettings(
+    val sensitivity: Sensitivity = Sensitivity.MEDIUM,
+    val vibrationEnabled: Boolean = true,
+    val keepScreenAwake: Boolean = true
+)

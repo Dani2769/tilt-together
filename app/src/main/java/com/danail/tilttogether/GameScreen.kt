@@ -1,5 +1,6 @@
 package com.danail.tilttogether
 
+import android.view.HapticFeedbackConstants
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -35,6 +36,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
@@ -44,6 +46,9 @@ import kotlinx.coroutines.delay
 @Composable
 fun GameScreen(
     initialLevelIndex: Int = 0,
+    initialSensitivity: Sensitivity = Sensitivity.MEDIUM,
+    vibrationEnabled: Boolean = true,
+    onSensitivityChanged: (Sensitivity) -> Unit = {},
     onExitToLobby: () -> Unit = {},
     onLevelCompleted: (levelIndex: Int, remainingSeconds: Int, hits: Int) -> Unit = { _, _, _ -> },
     modifier: Modifier = Modifier
@@ -63,9 +68,11 @@ fun GameScreen(
     var neutralRoll by remember { mutableStateOf(0f) }
     var isCalibrated by remember { mutableStateOf(false) }
     var isCalibrating by remember { mutableStateOf(false) }
+    var isPaused by remember { mutableStateOf(false) }
     var sensorAvailable by remember { mutableStateOf(false) }
     var tiltColliding by remember { mutableStateOf(false) }
-    var sensitivity by remember { mutableStateOf(Sensitivity.MEDIUM) }
+    var sensitivity by remember { mutableStateOf(initialSensitivity) }
+    val view = LocalView.current
     val calibrationPitchSamples = remember { mutableListOf<Float>() }
     val calibrationRollSamples = remember { mutableListOf<Float>() }
     val currentPitchDelta by rememberUpdatedState(rawPitch - neutralPitch)
@@ -96,8 +103,8 @@ fun GameScreen(
         }
     }
 
-    LaunchedEffect(gameStatus, isCalibrated) {
-        while (shouldRunTimer(gameStatus, isCalibrated)) {
+    LaunchedEffect(gameStatus, isCalibrated, isPaused) {
+        while (shouldRunTimer(gameStatus, isCalibrated, isPaused)) {
             delay(1_000)
             val nextClock = tickRound(remainingSeconds, gameStatus)
             remainingSeconds = nextClock.remainingSeconds
@@ -123,11 +130,11 @@ fun GameScreen(
         }
     }
 
-    LaunchedEffect(gameStatus, isCalibrated) {
+    LaunchedEffect(gameStatus, isCalibrated, isPaused) {
         var previousFrameNanos = 0L
         var horizontalActive = false
         var verticalActive = false
-        while (gameStatus == GameStatus.PLAYING && isCalibrated) {
+        while (gameStatus == GameStatus.PLAYING && isCalibrated && !isPaused) {
             val frameNanos = withFrameNanos { it }
             if (previousFrameNanos == 0L) {
                 previousFrameNanos = frameNanos
@@ -144,6 +151,7 @@ fun GameScreen(
                 val damage = takeDamage(remainingHealth, gameStatus)
                 remainingHealth = damage.remainingHealth
                 gameStatus = damage.status
+                if (vibrationEnabled) view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
                 tiltColliding = false
                 continue
             }
@@ -173,6 +181,7 @@ fun GameScreen(
         remainingSeconds = currentLevel.timeLimitSeconds
         levelElapsedSeconds = 0f
         gameStatus = GameStatus.PLAYING
+        isPaused = false
         tiltColliding = false
     }
 
@@ -186,6 +195,7 @@ fun GameScreen(
         remainingSeconds = nextLevel.timeLimitSeconds
         levelElapsedSeconds = 0f
         gameStatus = GameStatus.PLAYING
+        isPaused = false
         tiltColliding = false
         isCalibrated = false
     }
@@ -242,7 +252,7 @@ fun GameScreen(
                 sensitivity = sensitivity,
                 isLandscape = isLandscape,
                 onCalibrate = onCalibrate,
-                onSensitivityChange = { sensitivity = it }
+                onSensitivityChange = { sensitivity = it; onSensitivityChanged(it) }
             )
         } else {
             GameplayLayout(
@@ -255,7 +265,17 @@ fun GameScreen(
                 gameStatus = gameStatus,
                 obstacles = obstaclesAt(currentLevel, levelElapsedSeconds),
                 sensitivity = sensitivity,
-                onSensitivityChange = { sensitivity = it },
+                onSensitivityChange = { sensitivity = it; onSensitivityChanged(it) },
+                isPaused = isPaused,
+                onPause = { isPaused = true },
+                onResume = { isPaused = false },
+                onRecalibrate = {
+                    calibrationPitchSamples.clear()
+                    calibrationRollSamples.clear()
+                    isPaused = false
+                    isCalibrated = false
+                    isCalibrating = true
+                },
                 onExitToLobby = onExitToLobby,
                 onReset = ::reset,
                 onNextLevel = ::nextLevel
@@ -347,6 +367,10 @@ private fun GameplayLayout(
     obstacles: List<Obstacle>,
     sensitivity: Sensitivity,
     onSensitivityChange: (Sensitivity) -> Unit,
+    isPaused: Boolean,
+    onPause: () -> Unit,
+    onResume: () -> Unit,
+    onRecalibrate: () -> Unit,
     onExitToLobby: () -> Unit,
     onReset: () -> Unit,
     onNextLevel: () -> Unit
@@ -370,7 +394,7 @@ private fun GameplayLayout(
             ) {
                 GameHud(
                     level, levelIndex, collisionCount,
-                    sensitivity, onSensitivityChange, onExitToLobby, onReset,
+                    sensitivity, onSensitivityChange, onPause, onExitToLobby, onReset,
                     Modifier.padding(12.dp)
                 )
             }
@@ -407,15 +431,17 @@ private fun GameplayLayout(
                 }
             }
         }
-        Button(
-            onClick = { hudExpanded = !hudExpanded },
-            modifier = Modifier.align(Alignment.TopEnd).padding(12.dp),
-            colors = ButtonDefaults.buttonColors(
-                containerColor = Color(0xE0211A42),
-                contentColor = Color(0xFF28F0FF)
-            )
-        ) {
-            Text(if (hudExpanded) "Close" else "HUD")
+        if (!isPaused) {
+            Button(
+                onClick = { hudExpanded = !hudExpanded },
+                modifier = Modifier.align(Alignment.TopEnd).padding(12.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = Color(0xE0211A42),
+                    contentColor = Color(0xFF28F0FF)
+                )
+            ) { Text(if (hudExpanded) "Close" else "HUD") }
+        } else {
+            PauseOverlay(onResume, onRecalibrate, onReset, onExitToLobby)
         }
     }
 }
@@ -427,6 +453,7 @@ private fun GameHud(
     hits: Int,
     sensitivity: Sensitivity,
     onSensitivityChange: (Sensitivity) -> Unit,
+    onPause: () -> Unit,
     onExitToLobby: () -> Unit,
     onReset: () -> Unit,
     modifier: Modifier = Modifier
@@ -435,10 +462,41 @@ private fun GameHud(
         LevelBadge(level.name, levelIndex)
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             MetricCard("HITS", hits.toString(), Modifier.weight(1f))
+            TextButton(onClick = onPause) { Text("Pause") }
             TextButton(onClick = onReset) { Text("Reset") }
             TextButton(onClick = onExitToLobby) { Text("Lobby") }
         }
         SensitivitySelector(sensitivity, onSensitivityChange, compact = true)
+    }
+}
+
+@Composable
+private fun PauseOverlay(
+    onResume: () -> Unit,
+    onRecalibrate: () -> Unit,
+    onReset: () -> Unit,
+    onExitToLobby: () -> Unit
+) {
+    Surface(Modifier.fillMaxSize(), color = Color(0xCC05030E)) {
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            Surface(
+                shape = RoundedCornerShape(24.dp),
+                color = Color(0xFF15112B),
+                modifier = Modifier.fillMaxWidth(0.72f).border(1.dp, Color(0xFF8B5CFF), RoundedCornerShape(24.dp))
+            ) {
+                Column(
+                    Modifier.padding(22.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text("PAUSED", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Black, color = Color(0xFF28F0FF))
+                    Button(onClick = onResume, modifier = Modifier.fillMaxWidth()) { Text("RESUME") }
+                    Button(onClick = onRecalibrate, modifier = Modifier.fillMaxWidth()) { Text("RECALIBRATE") }
+                    TextButton(onClick = onReset) { Text("Restart level") }
+                    TextButton(onClick = onExitToLobby) { Text("Return to lobby") }
+                }
+            }
+        }
     }
 }
 

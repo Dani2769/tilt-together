@@ -58,4 +58,32 @@ class ProgressRepository(context: Context) {
             }
         }.apply()
     }
+
+    fun loadSettings(): PlayerSettings = PlayerSettings(
+        sensitivity = runCatching {
+            Sensitivity.valueOf(preferences.getString("default_sensitivity", Sensitivity.MEDIUM.name)!!)
+        }.getOrDefault(Sensitivity.MEDIUM),
+        vibrationEnabled = preferences.getBoolean("vibration_enabled", true),
+        keepScreenAwake = preferences.getBoolean("keep_screen_awake", true)
+    )
+
+    fun saveSettings(settings: PlayerSettings) {
+        preferences.edit()
+            .putString("default_sensitivity", settings.sensitivity.name)
+            .putBoolean("vibration_enabled", settings.vibrationEnabled)
+            .putBoolean("keep_screen_awake", settings.keepScreenAwake)
+            .apply()
+    }
+
+    fun resetProgress() {
+        preferences.edit().apply {
+            remove("unlocked_level")
+            remove("last_played_level")
+            GAME_LEVELS.indices.forEach { index ->
+                remove("level_${index}_completed")
+                remove("level_${index}_best_time")
+                remove("level_${index}_fewest_hits")
+            }
+        }.apply()
+    }
 }

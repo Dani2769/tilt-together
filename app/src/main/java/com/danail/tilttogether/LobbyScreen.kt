@@ -19,6 +19,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -28,7 +29,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 
 @Composable
-fun LobbyScreen(progress: GameProgress, onPlayLevel: (Int) -> Unit, modifier: Modifier = Modifier) {
+fun LobbyScreen(
+    progress: GameProgress,
+    onPlayLevel: (Int) -> Unit,
+    onOpenSettings: () -> Unit,
+    modifier: Modifier = Modifier
+) {
     BoxWithConstraints(
         modifier
             .fillMaxSize()
@@ -48,6 +54,7 @@ fun LobbyScreen(progress: GameProgress, onPlayLevel: (Int) -> Unit, modifier: Mo
                 onClick = { onPlayLevel(progress.lastPlayedLevelIndex.coerceAtMost(progress.unlockedLevelIndex)) },
                 colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFFF3CAC), contentColor = Color(0xFF070516))
             ) { Text("CONTINUE", fontWeight = FontWeight.Black) }
+            TextButton(onClick = onOpenSettings) { Text("⚙ SETTINGS", color = Color(0xFFB8B2D8)) }
             Spacer(Modifier.height(16.dp))
             if (landscape) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {

@@ -1,13 +1,16 @@
 package com.danail.tilttogether
 
 import android.os.Bundle
+import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.material3.Scaffold
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -24,9 +27,37 @@ class MainActivity : ComponentActivity() {
             TiltTogetherTheme {
                 val repository = remember { ProgressRepository(applicationContext) }
                 var progress by remember { mutableStateOf(repository.load()) }
+                var settings by remember { mutableStateOf(repository.loadSettings()) }
                 var selectedLevel by rememberSaveable { mutableStateOf<Int?>(null) }
-                Scaffold(modifier = Modifier.fillMaxSize(), containerColor = Color.Transparent) { innerPadding ->
-                    if (selectedLevel == null) {
+                var settingsOpen by rememberSaveable { mutableStateOf(false) }
+                DisposableEffect(settings.keepScreenAwake, selectedLevel) {
+                    if (settings.keepScreenAwake && selectedLevel != null) {
+                        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                    } else {
+                        window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                    }
+                    onDispose { window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }
+                }
+                Scaffold(
+                    modifier = Modifier.fillMaxSize(),
+                    containerColor = Color(0xFF05030E),
+                    contentWindowInsets = WindowInsets(0)
+                ) { innerPadding ->
+                    if (settingsOpen) {
+                        SettingsScreen(
+                            settings = settings,
+                            onSettingsChange = { updated ->
+                                settings = updated
+                                repository.saveSettings(updated)
+                            },
+                            onResetProgress = {
+                                repository.resetProgress()
+                                progress = GameProgress()
+                            },
+                            onBack = { settingsOpen = false },
+                            modifier = Modifier.padding(innerPadding)
+                        )
+                    } else if (selectedLevel == null) {
                         LobbyScreen(
                             progress = progress,
                             onPlayLevel = { levelIndex ->
@@ -35,11 +66,19 @@ class MainActivity : ComponentActivity() {
                                 repository.save(updated)
                                 selectedLevel = levelIndex
                             },
+                            onOpenSettings = { settingsOpen = true },
                             modifier = Modifier.padding(innerPadding)
                         )
                     } else {
                         GameScreen(
                             initialLevelIndex = selectedLevel!!,
+                            initialSensitivity = settings.sensitivity,
+                            vibrationEnabled = settings.vibrationEnabled,
+                            onSensitivityChanged = { sensitivity ->
+                                val updated = settings.copy(sensitivity = sensitivity)
+                                settings = updated
+                                repository.saveSettings(updated)
+                            },
                             onExitToLobby = { selectedLevel = null },
                             onLevelCompleted = { levelIndex, seconds, hits ->
                                 val updated = recordCompletion(progress, levelIndex, seconds, hits)

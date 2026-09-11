@@ -159,6 +159,7 @@ class GameLogicTest {
     fun timerOnlyRunsDuringCalibratedGameplay() {
         assertFalse(shouldRunTimer(GameStatus.PLAYING, isCalibrated = false))
         assertTrue(shouldRunTimer(GameStatus.PLAYING, isCalibrated = true))
+        assertFalse(shouldRunTimer(GameStatus.PLAYING, isCalibrated = true, isPaused = true))
         assertFalse(shouldRunTimer(GameStatus.WON, isCalibrated = true))
         assertFalse(shouldRunTimer(GameStatus.LOST, isCalibrated = true))
     }
