@@ -40,8 +40,14 @@ class ProgressRepository(context: Context) {
                 fewestHits = fewestHits
             )
         }
+        val savedUnlockedIndex = preferences.getInt("unlocked_level", 0).coerceIn(GAME_LEVELS.indices)
+        val unlockedFromCompletions = levels.indexOfLast { it.completed }
+            .takeIf { it >= 0 }
+            ?.plus(1)
+            ?.coerceAtMost(GAME_LEVELS.lastIndex)
+            ?: 0
         return GameProgress(
-            unlockedLevelIndex = preferences.getInt("unlocked_level", 0).coerceIn(GAME_LEVELS.indices),
+            unlockedLevelIndex = maxOf(savedUnlockedIndex, unlockedFromCompletions),
             lastPlayedLevelIndex = preferences.getInt("last_played_level", 0).coerceIn(GAME_LEVELS.indices),
             levels = levels
         )

@@ -24,8 +24,12 @@ data class Collectible(
     val position: BallPosition
 )
 
+enum class Difficulty { EASY, MEDIUM, HARD }
+
 data class GameLevel(
     val name: String,
+    val description: String = "",
+    val difficulty: Difficulty = Difficulty.EASY,
     val start: BallPosition,
     val goal: BallPosition,
     val timeLimitSeconds: Int,

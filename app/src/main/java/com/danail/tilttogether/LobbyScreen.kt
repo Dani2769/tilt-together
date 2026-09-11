@@ -57,9 +57,14 @@ fun LobbyScreen(
             TextButton(onClick = onOpenSettings) { Text("⚙ SETTINGS", color = Color(0xFFB8B2D8)) }
             Spacer(Modifier.height(16.dp))
             if (landscape) {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    GAME_LEVELS.forEachIndexed { index, level ->
-                        LevelCard(level, index, progress, { onPlayLevel(index) }, Modifier.weight(1f))
+                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    GAME_LEVELS.withIndex().chunked(3).forEach { rowLevels ->
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            rowLevels.forEach { (index, level) ->
+                                LevelCard(level, index, progress, { onPlayLevel(index) }, Modifier.weight(1f))
+                            }
+                            repeat(3 - rowLevels.size) { Spacer(Modifier.weight(1f)) }
+                        }
                     }
                 }
             } else {
@@ -91,6 +96,17 @@ private fun LevelCard(
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
             Text("0${index + 1}", color = if (unlocked) Color(0xFF28F0FF) else Color(0xFF6F688A), fontWeight = FontWeight.Black)
             Text(level.name.uppercase(), style = MaterialTheme.typography.titleLarge, color = if (unlocked) Color(0xFFF7F4FF) else Color(0xFF6F688A), fontWeight = FontWeight.ExtraBold)
+            Text(
+                level.difficulty.name,
+                color = when (level.difficulty) {
+                    Difficulty.EASY -> Color(0xFF43FF9C)
+                    Difficulty.MEDIUM -> Color(0xFFFFE45E)
+                    Difficulty.HARD -> Color(0xFFFF5370)
+                },
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.Bold
+            )
+            Text(level.description, color = if (unlocked) Color(0xFFB8B2D8) else Color(0xFF6F688A), style = MaterialTheme.typography.bodySmall)
             Text(
                 when {
                     !unlocked -> "LOCKED"

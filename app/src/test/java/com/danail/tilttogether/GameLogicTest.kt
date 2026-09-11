@@ -133,11 +133,12 @@ class GameLogicTest {
     }
 
     @Test
-    fun gameProvidesThreeDistinctLevels() {
-        assertEquals(3, GAME_LEVELS.size)
-        assertEquals(3, GAME_LEVELS.map { it.name }.distinct().size)
+    fun gameProvidesFiveDistinctLevels() {
+        assertEquals(5, GAME_LEVELS.size)
+        assertEquals(5, GAME_LEVELS.map { it.name }.distinct().size)
         assertTrue(GAME_LEVELS.all { it.obstacles.isNotEmpty() })
         assertTrue(GAME_LEVELS.all { it.timeLimitSeconds > 0 })
+        assertTrue(GAME_LEVELS.all { it.description.isNotBlank() })
     }
 
     @Test
@@ -343,6 +344,29 @@ class GameLogicTest {
         val updated = recordCompletion(progress, GAME_LEVELS.lastIndex, remainingSeconds = 10, hits = 2)
 
         assertEquals(GAME_LEVELS.lastIndex, updated.unlockedLevelIndex)
+    }
+
+    @Test
+    fun allCollectibleIdsAreUnique() {
+        val ids = GAME_LEVELS.flatMap { level -> level.collectibles.map { it.id } }
+
+        assertEquals(ids.size, ids.distinct().size)
+    }
+
+    @Test
+    fun everyMovingObstacleStaysInsideItsBoard() {
+        GAME_LEVELS.flatMap { it.movingObstacles }.forEach { moving ->
+            when (moving.axis) {
+                MovementAxis.HORIZONTAL -> {
+                    assertTrue(moving.obstacle.left - moving.distance >= 0f)
+                    assertTrue(moving.obstacle.right + moving.distance <= 1f)
+                }
+                MovementAxis.VERTICAL -> {
+                    assertTrue(moving.obstacle.top - moving.distance >= 0f)
+                    assertTrue(moving.obstacle.bottom + moving.distance <= 1f)
+                }
+            }
+        }
     }
 
     @Test
