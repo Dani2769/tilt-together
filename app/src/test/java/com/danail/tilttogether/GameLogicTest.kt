@@ -288,4 +288,29 @@ class GameLogicTest {
         assertTrue(leftPillar.right >= base.left)
         assertTrue(rightPillar.left <= base.right)
     }
+
+    @Test
+    fun completingLevelUnlocksTheNextLevel() {
+        val updated = recordCompletion(GameProgress(), levelIndex = 0, remainingSeconds = 20, hits = 5)
+
+        assertTrue(updated.levels[0].completed)
+        assertEquals(1, updated.unlockedLevelIndex)
+    }
+
+    @Test
+    fun completionKeepsBestTimeAndFewestHitsIndependently() {
+        val firstRun = recordCompletion(GameProgress(), 0, remainingSeconds = 20, hits = 3)
+        val fasterButMessierRun = recordCompletion(firstRun, 0, remainingSeconds = 30, hits = 7)
+
+        assertEquals(30, fasterButMessierRun.levels[0].bestRemainingSeconds)
+        assertEquals(3, fasterButMessierRun.levels[0].fewestHits)
+    }
+
+    @Test
+    fun finalLevelCompletionDoesNotUnlockInvalidIndex() {
+        val progress = GameProgress(unlockedLevelIndex = GAME_LEVELS.lastIndex)
+        val updated = recordCompletion(progress, GAME_LEVELS.lastIndex, remainingSeconds = 10, hits = 2)
+
+        assertEquals(GAME_LEVELS.lastIndex, updated.unlockedLevelIndex)
+    }
 }

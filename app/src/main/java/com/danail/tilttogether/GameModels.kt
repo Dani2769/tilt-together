@@ -55,3 +55,15 @@ enum class GameStatus {
 data class RoundClock(val remainingSeconds: Int, val status: GameStatus)
 
 data class DamageResult(val remainingHealth: Int, val status: GameStatus)
+
+data class LevelProgress(
+    val completed: Boolean = false,
+    val bestRemainingSeconds: Int? = null,
+    val fewestHits: Int? = null
+)
+
+data class GameProgress(
+    val unlockedLevelIndex: Int = 0,
+    val lastPlayedLevelIndex: Int = 0,
+    val levels: List<LevelProgress> = List(GAME_LEVELS.size) { LevelProgress() }
+)

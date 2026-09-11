@@ -42,8 +42,13 @@ import com.danail.tilttogether.ui.theme.TiltTogetherTheme
 import kotlinx.coroutines.delay
 
 @Composable
-fun GameScreen(modifier: Modifier = Modifier) {
-    var currentLevelIndex by remember { mutableStateOf(0) }
+fun GameScreen(
+    initialLevelIndex: Int = 0,
+    onExitToLobby: () -> Unit = {},
+    onLevelCompleted: (levelIndex: Int, remainingSeconds: Int, hits: Int) -> Unit = { _, _, _ -> },
+    modifier: Modifier = Modifier
+) {
+    var currentLevelIndex by remember { mutableStateOf(initialLevelIndex) }
     val currentLevel = GAME_LEVELS[currentLevelIndex]
     var ballPosition by remember { mutableStateOf(currentLevel.start) }
     var collisionCount by remember { mutableStateOf(0) }
@@ -112,7 +117,10 @@ fun GameScreen(modifier: Modifier = Modifier) {
         ballPosition = result.position
         if (result.collided && (!continuous || !tiltColliding)) collisionCount++
         if (continuous) tiltColliding = result.collided
-        if (isInsideGoal(result.position, currentLevel.goal, boardAspectRatio)) gameStatus = GameStatus.WON
+        if (isInsideGoal(result.position, currentLevel.goal, boardAspectRatio)) {
+            gameStatus = GameStatus.WON
+            onLevelCompleted(currentLevelIndex, remainingSeconds, collisionCount)
+        }
     }
 
     LaunchedEffect(gameStatus, isCalibrated) {
@@ -248,6 +256,7 @@ fun GameScreen(modifier: Modifier = Modifier) {
                 obstacles = obstaclesAt(currentLevel, levelElapsedSeconds),
                 sensitivity = sensitivity,
                 onSensitivityChange = { sensitivity = it },
+                onExitToLobby = onExitToLobby,
                 onReset = ::reset,
                 onNextLevel = ::nextLevel
             )
@@ -338,6 +347,7 @@ private fun GameplayLayout(
     obstacles: List<Obstacle>,
     sensitivity: Sensitivity,
     onSensitivityChange: (Sensitivity) -> Unit,
+    onExitToLobby: () -> Unit,
     onReset: () -> Unit,
     onNextLevel: () -> Unit
 ) {
@@ -360,7 +370,7 @@ private fun GameplayLayout(
             ) {
                 GameHud(
                     level, levelIndex, collisionCount,
-                    sensitivity, onSensitivityChange, onReset,
+                    sensitivity, onSensitivityChange, onExitToLobby, onReset,
                     Modifier.padding(12.dp)
                 )
             }
@@ -417,6 +427,7 @@ private fun GameHud(
     hits: Int,
     sensitivity: Sensitivity,
     onSensitivityChange: (Sensitivity) -> Unit,
+    onExitToLobby: () -> Unit,
     onReset: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -425,6 +436,7 @@ private fun GameHud(
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             MetricCard("HITS", hits.toString(), Modifier.weight(1f))
             TextButton(onClick = onReset) { Text("Reset") }
+            TextButton(onClick = onExitToLobby) { Text("Lobby") }
         }
         SensitivitySelector(sensitivity, onSensitivityChange, compact = true)
     }
