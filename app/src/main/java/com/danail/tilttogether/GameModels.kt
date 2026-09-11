@@ -19,13 +19,19 @@ data class MovingObstacle(
     val phase: Float = 0f
 )
 
+data class Collectible(
+    val id: String,
+    val position: BallPosition
+)
+
 data class GameLevel(
     val name: String,
     val start: BallPosition,
     val goal: BallPosition,
     val timeLimitSeconds: Int,
     val obstacles: List<Obstacle>,
-    val movingObstacles: List<MovingObstacle> = emptyList()
+    val movingObstacles: List<MovingObstacle> = emptyList(),
+    val collectibles: List<Collectible> = emptyList()
 )
 
 data class MoveResult(val position: BallPosition, val collided: Boolean)

@@ -58,6 +58,7 @@ fun GameScreen(
     var ballPosition by remember { mutableStateOf(currentLevel.start) }
     var collisionCount by remember { mutableStateOf(0) }
     var remainingHealth by remember { mutableStateOf(MAX_HEALTH) }
+    var collectedIds by remember { mutableStateOf(emptySet<String>()) }
     var remainingSeconds by remember { mutableStateOf(currentLevel.timeLimitSeconds) }
     var levelElapsedSeconds by remember { mutableStateOf(0f) }
     var boardAspectRatio by remember { mutableStateOf(1f) }
@@ -140,9 +141,13 @@ fun GameScreen(
             boardAspectRatio
         )
         ballPosition = result.position
+        val updatedCollectedIds = collectedIds + collectibleIdsAt(result.position, currentLevel, boardAspectRatio)
+        collectedIds = updatedCollectedIds
         if (result.collided && (!continuous || !tiltColliding)) collisionCount++
         if (continuous) tiltColliding = result.collided
-        if (isInsideGoal(result.position, currentLevel.goal, boardAspectRatio)) {
+        if (isGoalUnlocked(currentLevel, updatedCollectedIds) &&
+            isInsideGoal(result.position, currentLevel.goal, boardAspectRatio)
+        ) {
             gameStatus = GameStatus.WON
             onLevelCompleted(currentLevelIndex, remainingSeconds, collisionCount)
         }
@@ -196,6 +201,7 @@ fun GameScreen(
         ballPosition = currentLevel.start
         collisionCount = 0
         remainingHealth = MAX_HEALTH
+        collectedIds = emptySet()
         remainingSeconds = currentLevel.timeLimitSeconds
         levelElapsedSeconds = 0f
         gameStatus = GameStatus.PLAYING
@@ -210,6 +216,7 @@ fun GameScreen(
         ballPosition = nextLevel.start
         collisionCount = 0
         remainingHealth = MAX_HEALTH
+        collectedIds = emptySet()
         remainingSeconds = nextLevel.timeLimitSeconds
         levelElapsedSeconds = 0f
         gameStatus = GameStatus.PLAYING
@@ -279,6 +286,7 @@ fun GameScreen(
                 ballPosition = ballPosition,
                 collisionCount = collisionCount,
                 remainingHealth = remainingHealth,
+                collectedIds = collectedIds,
                 remainingSeconds = remainingSeconds,
                 gameStatus = gameStatus,
                 obstacles = obstaclesAt(currentLevel, levelElapsedSeconds),
@@ -380,6 +388,7 @@ private fun GameplayLayout(
     ballPosition: BallPosition,
     collisionCount: Int,
     remainingHealth: Int,
+    collectedIds: Set<String>,
     remainingSeconds: Int,
     gameStatus: GameStatus,
     obstacles: List<Obstacle>,
@@ -397,7 +406,7 @@ private fun GameplayLayout(
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val hudWidthFraction = if (maxWidth > maxHeight) 0.44f else 0.92f
         GameBoardWithResult(
-            level, ballPosition, obstacles, gameStatus, collisionCount, remainingSeconds,
+            level, ballPosition, obstacles, collectedIds, gameStatus, collisionCount, remainingSeconds,
             remainingHealth, levelIndex, onReset, onNextLevel, Modifier.fillMaxSize()
         )
         if (hudExpanded) {
@@ -411,7 +420,7 @@ private fun GameplayLayout(
                 tonalElevation = 6.dp
             ) {
                 GameHud(
-                    level, levelIndex, collisionCount,
+                    level, levelIndex, collisionCount, collectedIds.size,
                     sensitivity, onSensitivityChange, onPause, onExitToLobby, onReset,
                     Modifier.padding(12.dp)
                 )
@@ -469,6 +478,7 @@ private fun GameHud(
     level: GameLevel,
     levelIndex: Int,
     hits: Int,
+    collectedCount: Int,
     sensitivity: Sensitivity,
     onSensitivityChange: (Sensitivity) -> Unit,
     onPause: () -> Unit,
@@ -480,6 +490,9 @@ private fun GameHud(
         LevelBadge(level.name, levelIndex)
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             MetricCard("HITS", hits.toString(), Modifier.weight(1f))
+            if (level.collectibles.isNotEmpty()) {
+                MetricCard("KEYS", "$collectedCount/${level.collectibles.size}", Modifier.weight(1f), Color(0xFFFFE45E))
+            }
             TextButton(onClick = onPause) { Text("Pause") }
             TextButton(onClick = onReset) { Text("Reset") }
             TextButton(onClick = onExitToLobby) { Text("Lobby") }
@@ -576,6 +589,7 @@ private fun GameBoardWithResult(
     level: GameLevel,
     ballPosition: BallPosition,
     obstacles: List<Obstacle>,
+    collectedIds: Set<String>,
     status: GameStatus,
     hits: Int,
     seconds: Int,
@@ -586,7 +600,14 @@ private fun GameBoardWithResult(
     modifier: Modifier = Modifier
 ) {
     Box(modifier, contentAlignment = Alignment.Center) {
-            GameBoard(level, ballPosition, obstacles, Modifier.fillMaxSize())
+            GameBoard(
+                level = level,
+                ballPosition = ballPosition,
+                obstacles = obstacles,
+                collectedIds = collectedIds,
+                goalUnlocked = isGoalUnlocked(level, collectedIds),
+                modifier = Modifier.fillMaxSize()
+            )
             if (status != GameStatus.PLAYING) {
                 Surface(shape = RoundedCornerShape(24.dp), color = Color(0xF215112B), tonalElevation = 8.dp) {
                     Column(Modifier.padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {

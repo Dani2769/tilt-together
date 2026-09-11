@@ -7,6 +7,7 @@ import kotlin.math.sin
 
 internal const val BALL_RADIUS = 0.035f
 internal const val GOAL_RADIUS = 0.08f
+internal const val COLLECTIBLE_RADIUS = 0.04f
 internal const val MAX_HEALTH = 3
 
 internal val GAME_LEVELS = listOf(
@@ -38,6 +39,9 @@ internal val GAME_LEVELS = listOf(
                 distance = 0.30f,
                 periodSeconds = 4.5f
             )
+        ),
+        collectibles = listOf(
+            Collectible("zigzag-key", BallPosition(0.82f, 0.44f))
         )
     ),
     GameLevel(
@@ -64,6 +68,10 @@ internal val GAME_LEVELS = listOf(
                 periodSeconds = 3.4f,
                 phase = 0.5f
             )
+        ),
+        collectibles = listOf(
+            Collectible("relay-key-left", BallPosition(0.40f, 0.82f)),
+            Collectible("relay-key-right", BallPosition(0.60f, 0.18f))
         )
     )
 )
@@ -86,6 +94,25 @@ fun movingObstaclesAt(level: GameLevel, elapsedSeconds: Float): List<Obstacle> =
 
 fun obstaclesAt(level: GameLevel, elapsedSeconds: Float): List<Obstacle> =
     level.obstacles + movingObstaclesAt(level, elapsedSeconds)
+
+fun collectibleIdsAt(
+    position: BallPosition,
+    level: GameLevel,
+    boardAspectRatio: Float = 1f
+): Set<String> {
+    val safeAspectRatio = boardAspectRatio.coerceAtLeast(0.01f)
+    val xScale = max(safeAspectRatio, 1f)
+    val yScale = max(1f / safeAspectRatio, 1f)
+    val pickupDistance = BALL_RADIUS + COLLECTIBLE_RADIUS
+    return level.collectibles.filter { collectible ->
+        val dx = (position.x - collectible.position.x) * xScale
+        val dy = (position.y - collectible.position.y) * yScale
+        dx * dx + dy * dy <= pickupDistance * pickupDistance
+    }.mapTo(mutableSetOf()) { it.id }
+}
+
+fun isGoalUnlocked(level: GameLevel, collectedIds: Set<String>): Boolean =
+    level.collectibles.all { it.id in collectedIds }
 
 fun ballIntersectsAnyObstacle(
     position: BallPosition,

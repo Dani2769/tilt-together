@@ -344,4 +344,25 @@ class GameLogicTest {
 
         assertEquals(GAME_LEVELS.lastIndex, updated.unlockedLevelIndex)
     }
+
+    @Test
+    fun goalRemainsLockedUntilEveryKeyIsCollected() {
+        val level = GAME_LEVELS[2]
+
+        assertFalse(isGoalUnlocked(level, emptySet()))
+        assertFalse(isGoalUnlocked(level, setOf("relay-key-left")))
+        assertTrue(isGoalUnlocked(level, level.collectibles.mapTo(mutableSetOf()) { it.id }))
+    }
+
+    @Test
+    fun keyIsCollectedWhenBallTouchesIt() {
+        val level = GAME_LEVELS[1]
+
+        assertEquals(setOf("zigzag-key"), collectibleIdsAt(level.collectibles.first().position, level))
+    }
+
+    @Test
+    fun keylessTutorialGoalStartsUnlocked() {
+        assertTrue(isGoalUnlocked(GAME_LEVELS[0], emptySet()))
+    }
 }

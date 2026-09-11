@@ -16,6 +16,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.unit.dp
 
@@ -28,6 +29,8 @@ fun GameBoard(
     level: GameLevel,
     ballPosition: BallPosition,
     obstacles: List<Obstacle> = level.obstacles,
+    collectedIds: Set<String> = emptySet(),
+    goalUnlocked: Boolean = isGoalUnlocked(level, collectedIds),
     modifier: Modifier = Modifier
 ) {
     val boardShape = RoundedCornerShape(22.dp)
@@ -53,10 +56,12 @@ fun GameBoard(
             drawRect(color = BoardRim, style = Stroke(width = 4.dp.toPx()))
 
             // A dark lip and inner gradient make the goal appear recessed.
+            val goalOuterColor = if (goalUnlocked) Color(0xFF43FF9C) else Color(0xFFFF3CAC)
+            val goalInnerColor = if (goalUnlocked) Color(0xFF0B8F55) else Color(0xFF651044)
             drawCircle(Color.Black.copy(alpha = 0.38f), goalRadius * 1.12f, goalCenter + Offset(0f, 3.dp.toPx()))
             drawCircle(
                 brush = Brush.radialGradient(
-                    colors = listOf(Color(0xFF09261C), Color(0xFF0B8F55), Color(0xFF43FF9C)),
+                    colors = listOf(Color(0xFF09051B), goalInnerColor, goalOuterColor),
                     center = goalCenter - Offset(goalRadius * 0.25f, goalRadius * 0.25f),
                     radius = goalRadius * 1.25f
                 ),
@@ -64,11 +69,41 @@ fun GameBoard(
                 center = goalCenter
             )
             drawCircle(
-                color = Color(0xFFB5FFD7).copy(alpha = 0.9f),
+                color = if (goalUnlocked) Color(0xFFB5FFD7) else Color(0xFFFFA6D8),
                 radius = goalRadius * 0.62f,
                 center = goalCenter,
                 style = Stroke(width = 3.dp.toPx())
             )
+            if (!goalUnlocked) {
+                val lockSize = goalRadius * 0.34f
+                drawLine(
+                    Color(0xFFFFA6D8),
+                    goalCenter - Offset(lockSize, lockSize),
+                    goalCenter + Offset(lockSize, lockSize),
+                    4.dp.toPx()
+                )
+                drawLine(
+                    Color(0xFFFFA6D8),
+                    goalCenter + Offset(lockSize, -lockSize),
+                    goalCenter + Offset(-lockSize, lockSize),
+                    4.dp.toPx()
+                )
+            }
+
+            level.collectibles.filterNot { it.id in collectedIds }.forEach { collectible ->
+                val center = Offset(size.width * collectible.position.x, size.height * collectible.position.y)
+                val radius = size.minDimension * COLLECTIBLE_RADIUS
+                drawCircle(Color(0x55FFE45E), radius * 1.55f, center)
+                val diamond = Path().apply {
+                    moveTo(center.x, center.y - radius)
+                    lineTo(center.x + radius * 0.72f, center.y)
+                    lineTo(center.x, center.y + radius)
+                    lineTo(center.x - radius * 0.72f, center.y)
+                    close()
+                }
+                drawPath(diamond, Color(0xFFFFE45E))
+                drawPath(diamond, Color.White.copy(alpha = 0.7f), style = Stroke(2.dp.toPx()))
+            }
 
             data class RenderedObstacle(
                 val topLeft: Offset,
