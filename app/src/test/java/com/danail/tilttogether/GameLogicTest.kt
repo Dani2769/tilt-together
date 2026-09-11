@@ -165,6 +165,36 @@ class GameLogicTest {
     }
 
     @Test
+    fun movementTowardMovingObstacleIsDetectedBeforeOverlap() {
+        val obstacle = Obstacle(0.40f, 0.40f, 0.50f, 0.50f)
+        val ball = BallPosition(0.35f, 0.45f)
+
+        assertTrue(
+            movementIntersectsAnyObstacle(
+                position = ball,
+                dx = 0.02f,
+                dy = 0f,
+                obstacles = listOf(obstacle)
+            )
+        )
+    }
+
+    @Test
+    fun movementAwayFromMovingObstacleIsNotDetected() {
+        val obstacle = Obstacle(0.40f, 0.40f, 0.50f, 0.50f)
+        val ball = BallPosition(0.35f, 0.45f)
+
+        assertFalse(
+            movementIntersectsAnyObstacle(
+                position = ball,
+                dx = -0.02f,
+                dy = 0f,
+                obstacles = listOf(obstacle)
+            )
+        )
+    }
+
+    @Test
     fun movingObstacleReturnsToItsStartAfterOnePeriod() {
         val level = GAME_LEVELS[1]
         val start = movingObstaclesAt(level, 0f).first()

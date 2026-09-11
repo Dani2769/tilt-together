@@ -96,6 +96,23 @@ fun ballIntersectsAnyObstacle(
     return obstacles.any { ellipseIntersectsObstacle(position, it, radiusX, radiusY) }
 }
 
+fun movementIntersectsAnyObstacle(
+    position: BallPosition,
+    dx: Float,
+    dy: Float,
+    obstacles: List<Obstacle>,
+    boardAspectRatio: Float = 1f
+): Boolean {
+    if (obstacles.isEmpty()) return false
+    val (radiusX, radiusY) = normalizedBallRadii(boardAspectRatio)
+    val horizontalCandidate = BallPosition(position.x + dx, position.y)
+    val finalCandidate = BallPosition(position.x + dx, position.y + dy)
+    return obstacles.any { obstacle ->
+        (dx != 0f && ellipseIntersectsObstacle(horizontalCandidate, obstacle, radiusX, radiusY)) ||
+            (dy != 0f && ellipseIntersectsObstacle(finalCandidate, obstacle, radiusX, radiusY))
+    }
+}
+
 fun nextLevelIndex(currentIndex: Int, levelCount: Int): Int {
     require(levelCount > 0) { "A game must contain at least one level" }
     return (currentIndex + 1) % levelCount

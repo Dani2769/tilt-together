@@ -114,6 +114,24 @@ fun GameScreen(
 
     fun move(dx: Float, dy: Float, continuous: Boolean = false) {
         if (gameStatus != GameStatus.PLAYING) return
+        val liveMovingObstacles = movingObstaclesAt(currentLevel, levelElapsedSeconds)
+        if (movementIntersectsAnyObstacle(
+                ballPosition,
+                dx,
+                dy,
+                liveMovingObstacles,
+                boardAspectRatio
+            )
+        ) {
+            ballPosition = currentLevel.start
+            collisionCount++
+            val damage = takeDamage(remainingHealth, gameStatus)
+            remainingHealth = damage.remainingHealth
+            gameStatus = damage.status
+            tiltColliding = false
+            if (vibrationEnabled) view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+            return
+        }
         val result = tryMoveBall(
             ballPosition,
             dx,
