@@ -119,6 +119,19 @@ fun takeDamage(remainingHealth: Int, status: GameStatus): DamageResult {
     )
 }
 
+fun calculateLevelResult(level: GameLevel, remainingSeconds: Int, remainingHealth: Int, hits: Int): LevelResult {
+    val safeRemaining = remainingSeconds.coerceIn(0, level.timeLimitSeconds)
+    val elapsed = level.timeLimitSeconds - safeRemaining
+    val stars = when {
+        elapsed <= level.expertTimeSeconds && remainingHealth >= 2 -> 3
+        elapsed <= level.parTimeSeconds -> 2
+        else -> 1
+    }
+    val score = (1_000 + safeRemaining * 100 + remainingHealth.coerceAtLeast(0) * 500 - hits.coerceAtLeast(0) * 25)
+        .coerceAtLeast(0)
+    return LevelResult(score, stars, elapsed, safeRemaining, remainingHealth, hits)
+}
+
 fun formatTime(totalSeconds: Int): String {
     val safeSeconds = totalSeconds.coerceAtLeast(0)
     return "%d:%02d".format(safeSeconds / 60, safeSeconds % 60)

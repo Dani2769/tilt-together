@@ -80,8 +80,8 @@ class MainActivity : ComponentActivity() {
                                 repository.saveSettings(updated)
                             },
                             onExitToLobby = { selectedLevel = null },
-                            onLevelCompleted = { levelIndex, seconds, hits ->
-                                val updated = recordCompletion(progress, levelIndex, seconds, hits)
+                            onLevelCompleted = { levelIndex, result ->
+                                val updated = recordCompletion(progress, levelIndex, result)
                                 progress = updated
                                 repository.save(updated)
                             },

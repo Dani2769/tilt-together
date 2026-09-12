@@ -37,6 +37,8 @@ data class GameLevel(
     val start: BallPosition,
     val goal: BallPosition,
     val timeLimitSeconds: Int,
+    val parTimeSeconds: Int = timeLimitSeconds,
+    val expertTimeSeconds: Int = parTimeSeconds,
     val obstacles: List<Obstacle>,
     val movingObstacles: List<MovingObstacle> = emptyList(),
     val collectibles: List<Collectible> = emptyList(),
@@ -72,10 +74,21 @@ data class RoundClock(val remainingSeconds: Int, val status: GameStatus)
 
 data class DamageResult(val remainingHealth: Int, val status: GameStatus)
 
+data class LevelResult(
+    val score: Int,
+    val stars: Int,
+    val elapsedSeconds: Int,
+    val remainingSeconds: Int,
+    val remainingHealth: Int,
+    val hits: Int
+)
+
 data class LevelProgress(
     val completed: Boolean = false,
     val bestRemainingSeconds: Int? = null,
-    val fewestHits: Int? = null
+    val fewestHits: Int? = null,
+    val bestScore: Int? = null,
+    val bestStars: Int = 0
 )
 
 data class GameProgress(

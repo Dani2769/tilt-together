@@ -7,6 +7,33 @@ import org.junit.Test
 
 class GameLogicTest {
     @Test
+    fun expertRunAwardsThreeStarsAndCalculatesScore() {
+        val level = GAME_LEVELS.first()
+        val remaining = level.timeLimitSeconds - level.expertTimeSeconds
+
+        val result = calculateLevelResult(level, remaining, remainingHealth = 2, hits = 1)
+
+        assertEquals(3, result.stars)
+        assertEquals(1_000 + remaining * 100 + 2 * 500 - 25, result.score)
+    }
+
+    @Test
+    fun completionKeepsBestScoreAndStars() {
+        val first = recordCompletion(
+            GameProgress(), 0,
+            LevelResult(2_000, 3, 20, 25, 2, 4)
+        )
+        val second = recordCompletion(
+            first, 0,
+            LevelResult(1_500, 1, 30, 15, 1, 2)
+        )
+
+        assertEquals(2_000, second.levels[0].bestScore)
+        assertEquals(3, second.levels[0].bestStars)
+        assertEquals(2, second.levels[0].fewestHits)
+    }
+
+    @Test
     fun boundaryCollisionRejectsMovement() {
         val start = BallPosition(0.04f, 0.04f)
 

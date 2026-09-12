@@ -110,7 +110,7 @@ private fun LevelCard(
             Text(
                 when {
                     !unlocked -> "LOCKED"
-                    progress.completed -> "COMPLETE  •  Best ${formatTime(progress.bestRemainingSeconds ?: 0)}  •  ${progress.fewestHits} hits"
+                    progress.completed -> "${"★".repeat(progress.bestStars)}${"☆".repeat(3 - progress.bestStars)}  •  ${progress.bestScore ?: 0} pts  •  ${progress.fewestHits} hits"
                     else -> "READY"
                 },
                 color = when { !unlocked -> Color(0xFF6F688A); progress.completed -> Color(0xFF43FF9C); else -> Color(0xFFFFE45E) },

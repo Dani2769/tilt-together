@@ -8,6 +8,8 @@ internal val GAME_LEVELS = listOf(
         start = BallPosition(0.18f, 0.18f),
         goal = BallPosition(0.82f, 0.82f),
         timeLimitSeconds = 45,
+        parTimeSeconds = 32,
+        expertTimeSeconds = 22,
         obstacles = listOf(
             Obstacle(0.32f, 0.06f, 0.39f, 0.57f),
             Obstacle(0.39f, 0.50f, 0.75f, 0.57f),
@@ -21,6 +23,8 @@ internal val GAME_LEVELS = listOf(
         start = BallPosition(0.12f, 0.15f),
         goal = BallPosition(0.86f, 0.84f),
         timeLimitSeconds = 60,
+        parTimeSeconds = 45,
+        expertTimeSeconds = 32,
         obstacles = listOf(
             Obstacle(0.00f, 0.30f, 0.60f, 0.37f),
             Obstacle(0.40f, 0.54f, 1.00f, 0.61f),
@@ -38,6 +42,8 @@ internal val GAME_LEVELS = listOf(
         start = BallPosition(0.12f, 0.18f),
         goal = BallPosition(0.88f, 0.82f),
         timeLimitSeconds = 70,
+        parTimeSeconds = 54,
+        expertTimeSeconds = 40,
         obstacles = listOf(
             Obstacle(0.27f, 0.00f, 0.34f, 0.68f),
             Obstacle(0.47f, 0.32f, 0.54f, 1.00f),
@@ -59,6 +65,8 @@ internal val GAME_LEVELS = listOf(
         start = BallPosition(0.10f, 0.15f),
         goal = BallPosition(0.90f, 0.85f),
         timeLimitSeconds = 80,
+        parTimeSeconds = 62,
+        expertTimeSeconds = 47,
         obstacles = listOf(
             Obstacle(0.25f, 0.00f, 0.32f, 0.62f),
             Obstacle(0.68f, 0.38f, 0.75f, 1.00f)
@@ -79,6 +87,8 @@ internal val GAME_LEVELS = listOf(
         start = BallPosition(0.10f, 0.12f),
         goal = BallPosition(0.90f, 0.88f),
         timeLimitSeconds = 90,
+        parTimeSeconds = 72,
+        expertTimeSeconds = 55,
         obstacles = listOf(
             Obstacle(0.00f, 0.36f, 0.38f, 0.43f),
             Obstacle(0.62f, 0.36f, 1.00f, 0.43f),

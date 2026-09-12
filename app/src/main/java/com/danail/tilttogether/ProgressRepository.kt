@@ -9,12 +9,24 @@ fun recordCompletion(
     levelIndex: Int,
     remainingSeconds: Int,
     hits: Int
+): GameProgress = recordCompletion(
+    progress,
+    levelIndex,
+    calculateLevelResult(GAME_LEVELS[levelIndex], remainingSeconds, MAX_HEALTH, hits)
+)
+
+fun recordCompletion(
+    progress: GameProgress,
+    levelIndex: Int,
+    result: LevelResult
 ): GameProgress {
     val previous = progress.levels[levelIndex]
     val updatedLevel = previous.copy(
         completed = true,
-        bestRemainingSeconds = maxOf(previous.bestRemainingSeconds ?: 0, remainingSeconds),
-        fewestHits = minOf(previous.fewestHits ?: Int.MAX_VALUE, hits)
+        bestRemainingSeconds = maxOf(previous.bestRemainingSeconds ?: 0, result.remainingSeconds),
+        fewestHits = minOf(previous.fewestHits ?: Int.MAX_VALUE, result.hits),
+        bestScore = maxOf(previous.bestScore ?: 0, result.score),
+        bestStars = maxOf(previous.bestStars, result.stars)
     )
     val updatedLevels = progress.levels.toMutableList().also { it[levelIndex] = updatedLevel }
     return progress.copy(
@@ -34,10 +46,13 @@ class ProgressRepository(context: Context) {
         val levels = GAME_LEVELS.indices.map { index ->
             val bestTime = preferences.getInt("level_${index}_best_time", -1).takeIf { it >= 0 }
             val fewestHits = preferences.getInt("level_${index}_fewest_hits", -1).takeIf { it >= 0 }
+            val bestScore = preferences.getInt("level_${index}_best_score", -1).takeIf { it >= 0 }
             LevelProgress(
                 completed = preferences.getBoolean("level_${index}_completed", false),
                 bestRemainingSeconds = bestTime,
-                fewestHits = fewestHits
+                fewestHits = fewestHits,
+                bestScore = bestScore,
+                bestStars = preferences.getInt("level_${index}_best_stars", 0).coerceIn(0, 3)
             )
         }
         val savedUnlockedIndex = preferences.getInt("unlocked_level", 0).coerceIn(GAME_LEVELS.indices)
@@ -61,6 +76,8 @@ class ProgressRepository(context: Context) {
                 putBoolean("level_${index}_completed", level.completed)
                 level.bestRemainingSeconds?.let { putInt("level_${index}_best_time", it) }
                 level.fewestHits?.let { putInt("level_${index}_fewest_hits", it) }
+                level.bestScore?.let { putInt("level_${index}_best_score", it) }
+                putInt("level_${index}_best_stars", level.bestStars)
             }
         }.apply()
     }
@@ -89,6 +106,8 @@ class ProgressRepository(context: Context) {
                 remove("level_${index}_completed")
                 remove("level_${index}_best_time")
                 remove("level_${index}_fewest_hits")
+                remove("level_${index}_best_score")
+                remove("level_${index}_best_stars")
             }
         }.apply()
     }

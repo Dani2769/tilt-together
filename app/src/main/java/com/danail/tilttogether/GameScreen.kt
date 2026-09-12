@@ -50,7 +50,7 @@ fun GameScreen(
     vibrationEnabled: Boolean = true,
     onSensitivityChanged: (Sensitivity) -> Unit = {},
     onExitToLobby: () -> Unit = {},
-    onLevelCompleted: (levelIndex: Int, remainingSeconds: Int, hits: Int) -> Unit = { _, _, _ -> },
+    onLevelCompleted: (levelIndex: Int, result: LevelResult) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier
 ) {
     var currentLevelIndex by remember { mutableStateOf(initialLevelIndex) }
@@ -76,6 +76,7 @@ fun GameScreen(
     var sensorAvailable by remember { mutableStateOf(false) }
     var tiltColliding by remember { mutableStateOf(false) }
     var sensitivity by remember { mutableStateOf(initialSensitivity) }
+    var levelResult by remember { mutableStateOf<LevelResult?>(null) }
     val view = LocalView.current
     val calibrationPitchSamples = remember { mutableListOf<Float>() }
     val calibrationRollSamples = remember { mutableListOf<Float>() }
@@ -168,7 +169,8 @@ fun GameScreen(
             isInsideGoal(result.position, currentLevel.goal, boardAspectRatio)
         ) {
             gameStatus = GameStatus.WON
-            onLevelCompleted(currentLevelIndex, remainingSeconds, collisionCount)
+            levelResult = calculateLevelResult(currentLevel, remainingSeconds, remainingHealth, collisionCount)
+            onLevelCompleted(currentLevelIndex, levelResult!!)
         }
     }
 
@@ -225,6 +227,7 @@ fun GameScreen(
         gameStatus = GameStatus.PLAYING
         isPaused = false
         tiltColliding = false
+        levelResult = null
     }
 
     fun nextLevel() {
@@ -244,6 +247,7 @@ fun GameScreen(
         isPaused = false
         tiltColliding = false
         isCalibrated = false
+        levelResult = null
     }
 
     val statusMessage = when (gameStatus) {
@@ -328,7 +332,8 @@ fun GameScreen(
                 },
                 onExitToLobby = onExitToLobby,
                 onReset = ::reset,
-                onNextLevel = ::nextLevel
+                onNextLevel = ::nextLevel,
+                levelResult = levelResult
             )
         }
     }
@@ -427,7 +432,8 @@ private fun GameplayLayout(
     onRecalibrate: () -> Unit,
     onExitToLobby: () -> Unit,
     onReset: () -> Unit,
-    onNextLevel: () -> Unit
+    onNextLevel: () -> Unit,
+    levelResult: LevelResult?
 ) {
     var hudExpanded by remember { mutableStateOf(false) }
     BoxWithConstraints(Modifier.fillMaxSize()) {
@@ -435,7 +441,7 @@ private fun GameplayLayout(
         GameBoardWithResult(
             level, ballPosition, obstacles, collectedIds, activeCheckpointId, levelElapsedSeconds,
             damageImmune, gameStatus, collisionCount, remainingSeconds,
-            remainingHealth, levelIndex, onReset, onNextLevel, Modifier.fillMaxSize()
+            remainingHealth, levelIndex, onReset, onNextLevel, Modifier.fillMaxSize(), levelResult
         )
         if (hudExpanded) {
             Surface(
@@ -628,7 +634,8 @@ private fun GameBoardWithResult(
     levelIndex: Int,
     onReset: () -> Unit,
     onNextLevel: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    levelResult: LevelResult? = null
 ) {
     Box(modifier, contentAlignment = Alignment.Center) {
             GameBoard(
@@ -651,9 +658,17 @@ private fun GameBoardWithResult(
                             fontWeight = FontWeight.ExtraBold,
                             color = if (status == GameStatus.WON) Color(0xFF43FF9C) else Color(0xFFFF5370)
                         )
-                        Text(if (status == GameStatus.WON) "${formatTime(seconds)} left  •  $hits hits" else "Try the level again", color = Color(0xFFB8B2D8))
-                        Button(onClick = if (status == GameStatus.WON) onNextLevel else onReset) {
-                            Text(if (status == GameStatus.WON) if (levelIndex < GAME_LEVELS.lastIndex) "Next level" else "Back to level 1" else "Try again")
+                        if (status == GameStatus.WON && levelResult != null) {
+                            Text("${"★".repeat(levelResult.stars)}${"☆".repeat(3 - levelResult.stars)}", style = MaterialTheme.typography.headlineMedium, color = Color(0xFFFFE45E))
+                            Text("${levelResult.score} points", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = Color(0xFF28F0FF))
+                            Text("Time ${formatTime(levelResult.elapsedSeconds)}  •  ${levelResult.remainingHealth}/$MAX_HEALTH health  •  ${levelResult.hits} hits", color = Color(0xFFB8B2D8))
+                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                OutlinedButton(onClick = onReset) { Text("Retry") }
+                                Button(onClick = onNextLevel) { Text(if (levelIndex < GAME_LEVELS.lastIndex) "Next level" else "Level 1") }
+                            }
+                        } else {
+                            Text("Try the level again", color = Color(0xFFB8B2D8))
+                            Button(onClick = onReset) { Text("Try again") }
                         }
                     }
                 }
