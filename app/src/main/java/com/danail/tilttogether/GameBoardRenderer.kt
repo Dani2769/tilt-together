@@ -35,6 +35,7 @@ fun GameBoard(
     activeCheckpointId: String? = null,
     animationSeconds: Float = 0f,
     damageImmune: Boolean = false,
+    wallPenaltyActive: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val boardShape = RoundedCornerShape(22.dp)
@@ -240,7 +241,11 @@ fun GameBoard(
             )
             drawCircle(
                 brush = Brush.radialGradient(
-                    colors = listOf(Color(0xFFFFFFC2), Color(0xFFFFE45E), Color(0xFFFF8A00)),
+                    colors = if (wallPenaltyActive) {
+                        listOf(Color(0xFFE8E2FF), Color(0xFF8B5CFF), Color(0xFF28F0FF))
+                    } else {
+                        listOf(Color(0xFFFFFFC2), Color(0xFFFFE45E), Color(0xFFFF8A00))
+                    },
                     center = ballCenter - Offset(ballRadius * 0.35f, ballRadius * 0.42f),
                     radius = ballRadius * 1.45f
                 ),
@@ -255,6 +260,14 @@ fun GameBoard(
             if (damageImmune) {
                 drawCircle(
                     color = Color(0xFFFF5370).copy(alpha = 0.8f),
+                    radius = ballRadius * 1.35f,
+                    center = ballCenter,
+                    style = Stroke(3.dp.toPx())
+                )
+            }
+            if (wallPenaltyActive) {
+                drawCircle(
+                    color = Color(0xFF28F0FF).copy(alpha = 0.9f),
                     radius = ballRadius * 1.35f,
                     center = ballCenter,
                     style = Stroke(3.dp.toPx())

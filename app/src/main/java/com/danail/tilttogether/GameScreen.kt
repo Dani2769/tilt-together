@@ -46,6 +46,7 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import com.danail.tilttogether.ui.theme.TiltTogetherTheme
 import kotlinx.coroutines.delay
+import kotlin.math.sign
 
 @Composable
 fun GameScreen(
@@ -68,6 +69,9 @@ fun GameScreen(
     var activeCheckpointId by remember { mutableStateOf<String?>(null) }
     var respawnPosition by remember { mutableStateOf(currentLevel.start) }
     var damageCooldownRemaining by remember { mutableStateOf(0f) }
+    var rapidWallHitCount by remember { mutableStateOf(0) }
+    var lastWallHitSeconds by remember { mutableStateOf(-100f) }
+    var wallSlowdownRemaining by remember { mutableStateOf(0f) }
     var remainingSeconds by remember { mutableStateOf(currentLevel.timeLimitSeconds) }
     var levelElapsedSeconds by remember { mutableStateOf(0f) }
     var boardAspectRatio by remember { mutableStateOf(1f) }
@@ -189,6 +193,25 @@ fun GameScreen(
         if (result.collided && (!continuous || !tiltColliding)) {
             collisionCount++
             playSound(GameSound.COLLISION)
+            rapidWallHitCount = if (
+                levelElapsedSeconds - lastWallHitSeconds <= RAPID_WALL_HIT_WINDOW_SECONDS
+            ) rapidWallHitCount + 1 else 1
+            lastWallHitSeconds = levelElapsedSeconds
+            if (rapidWallHitCount >= RAPID_WALL_HIT_THRESHOLD) {
+                rapidWallHitCount = 0
+                wallSlowdownRemaining = WALL_SLOWDOWN_SECONDS
+                val rebound = tryMoveBall(
+                    result.position,
+                    dx = -sign(dx) * 0.025f,
+                    dy = -sign(dy) * 0.025f,
+                    obstacles = obstaclesAt(currentLevel, levelElapsedSeconds),
+                    boardAspectRatio = boardAspectRatio
+                )
+                ballPosition = rebound.position
+                if (vibrationEnabled) {
+                    view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                }
+            }
         }
         if (continuous) tiltColliding = result.collided
         val goalUnlocked = isGoalUnlocked(currentLevel, updatedCollectedIds)
@@ -218,6 +241,7 @@ fun GameScreen(
             previousFrameNanos = frameNanos
             levelElapsedSeconds += elapsedSeconds
             damageCooldownRemaining = (damageCooldownRemaining - elapsedSeconds).coerceAtLeast(0f)
+            wallSlowdownRemaining = (wallSlowdownRemaining - elapsedSeconds).coerceAtLeast(0f)
             val liveMovingObstacles = movingObstaclesAt(currentLevel, levelElapsedSeconds)
             if (ballIntersectsAnyObstacle(ballPosition, liveMovingObstacles, boardAspectRatio) &&
                 applyDamageAndRespawn()
@@ -232,7 +256,8 @@ fun GameScreen(
             )
             horizontalActive = processed.horizontalActive
             verticalActive = processed.verticalActive
-            val speed = TILT_SPEED_PER_SECOND * currentSensitivity.speedMultiplier
+            val slowdownMultiplier = if (wallSlowdownRemaining > 0f) WALL_SLOWDOWN_MULTIPLIER else 1f
+            val speed = TILT_SPEED_PER_SECOND * currentSensitivity.speedMultiplier * slowdownMultiplier
             val dx = processed.input.x * speed * elapsedSeconds
             val dy = processed.input.y * speed * elapsedSeconds
             if (dx != 0f || dy != 0f) {
@@ -251,6 +276,9 @@ fun GameScreen(
         activeCheckpointId = null
         respawnPosition = currentLevel.start
         damageCooldownRemaining = 0f
+        rapidWallHitCount = 0
+        lastWallHitSeconds = -100f
+        wallSlowdownRemaining = 0f
         remainingSeconds = currentLevel.timeLimitSeconds
         levelElapsedSeconds = 0f
         gameStatus = GameStatus.PLAYING
@@ -270,6 +298,9 @@ fun GameScreen(
         activeCheckpointId = null
         respawnPosition = nextLevel.start
         damageCooldownRemaining = 0f
+        rapidWallHitCount = 0
+        lastWallHitSeconds = -100f
+        wallSlowdownRemaining = 0f
         remainingSeconds = nextLevel.timeLimitSeconds
         levelElapsedSeconds = 0f
         gameStatus = GameStatus.PLAYING
@@ -359,6 +390,7 @@ fun GameScreen(
                 activeCheckpointId = activeCheckpointId,
                 levelElapsedSeconds = levelElapsedSeconds,
                 damageImmune = damageCooldownRemaining > 0f,
+                wallPenaltyActive = wallSlowdownRemaining > 0f,
                 remainingSeconds = remainingSeconds,
                 gameStatus = gameStatus,
                 obstacles = obstaclesAt(currentLevel, levelElapsedSeconds),
@@ -506,6 +538,7 @@ private fun GameplayLayout(
     activeCheckpointId: String?,
     levelElapsedSeconds: Float,
     damageImmune: Boolean,
+    wallPenaltyActive: Boolean,
     remainingSeconds: Int,
     gameStatus: GameStatus,
     obstacles: List<Obstacle>,
@@ -525,7 +558,7 @@ private fun GameplayLayout(
         val hudWidthFraction = if (maxWidth > maxHeight) 0.44f else 0.92f
         GameBoardWithResult(
             level, ballPosition, obstacles, collectedIds, activeCheckpointId, levelElapsedSeconds,
-            damageImmune, gameStatus, collisionCount, remainingSeconds,
+            damageImmune, wallPenaltyActive, gameStatus, collisionCount, remainingSeconds,
             remainingHealth, levelIndex, onReset, onNextLevel, Modifier.fillMaxSize(), levelResult
         )
         if (hudExpanded) {
@@ -712,6 +745,7 @@ private fun GameBoardWithResult(
     activeCheckpointId: String?,
     levelElapsedSeconds: Float,
     damageImmune: Boolean,
+    wallPenaltyActive: Boolean,
     status: GameStatus,
     hits: Int,
     seconds: Int,
@@ -732,6 +766,7 @@ private fun GameBoardWithResult(
                 activeCheckpointId = activeCheckpointId,
                 animationSeconds = levelElapsedSeconds,
                 damageImmune = damageImmune,
+                wallPenaltyActive = wallPenaltyActive,
                 modifier = Modifier.fillMaxSize()
             )
             if (status != GameStatus.PLAYING) {

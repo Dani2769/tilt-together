@@ -11,6 +11,10 @@ internal const val COLLECTIBLE_RADIUS = 0.04f
 internal const val CHECKPOINT_RADIUS = 0.055f
 internal const val DAMAGE_COOLDOWN_SECONDS = 1f
 internal const val MAX_HEALTH = 3
+internal const val RAPID_WALL_HIT_THRESHOLD = 3
+internal const val RAPID_WALL_HIT_WINDOW_SECONDS = 2f
+internal const val WALL_SLOWDOWN_SECONDS = 1.5f
+internal const val WALL_SLOWDOWN_MULTIPLIER = 0.38f
 
 fun movingObstaclesAt(level: GameLevel, elapsedSeconds: Float): List<Obstacle> =
     level.movingObstacles.map { moving ->
