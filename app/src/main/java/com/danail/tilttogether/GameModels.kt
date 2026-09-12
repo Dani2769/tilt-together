@@ -100,5 +100,7 @@ data class GameProgress(
 data class PlayerSettings(
     val sensitivity: Sensitivity = Sensitivity.MEDIUM,
     val vibrationEnabled: Boolean = true,
+    val soundEnabled: Boolean = true,
+    val soundVolume: Float = 0.7f,
     val keepScreenAwake: Boolean = true
 )

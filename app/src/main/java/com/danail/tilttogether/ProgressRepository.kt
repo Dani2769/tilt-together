@@ -87,6 +87,8 @@ class ProgressRepository(context: Context) {
             Sensitivity.valueOf(preferences.getString("default_sensitivity", Sensitivity.MEDIUM.name)!!)
         }.getOrDefault(Sensitivity.MEDIUM),
         vibrationEnabled = preferences.getBoolean("vibration_enabled", true),
+        soundEnabled = preferences.getBoolean("sound_enabled", true),
+        soundVolume = preferences.getFloat("sound_volume", 0.7f).coerceIn(0f, 1f),
         keepScreenAwake = preferences.getBoolean("keep_screen_awake", true)
     )
 
@@ -94,6 +96,8 @@ class ProgressRepository(context: Context) {
         preferences.edit()
             .putString("default_sensitivity", settings.sensitivity.name)
             .putBoolean("vibration_enabled", settings.vibrationEnabled)
+            .putBoolean("sound_enabled", settings.soundEnabled)
+            .putFloat("sound_volume", settings.soundVolume)
             .putBoolean("keep_screen_awake", settings.keepScreenAwake)
             .apply()
     }

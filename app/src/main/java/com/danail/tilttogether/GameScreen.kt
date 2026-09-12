@@ -25,6 +25,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -39,6 +40,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
@@ -50,6 +52,8 @@ fun GameScreen(
     initialLevelIndex: Int = 0,
     initialSensitivity: Sensitivity = Sensitivity.MEDIUM,
     vibrationEnabled: Boolean = true,
+    soundEnabled: Boolean = true,
+    soundVolume: Float = 0.7f,
     onSensitivityChanged: (Sensitivity) -> Unit = {},
     onExitToLobby: () -> Unit = {},
     onLevelCompleted: (levelIndex: Int, result: LevelResult) -> Unit = { _, _ -> },
@@ -81,6 +85,16 @@ fun GameScreen(
     var levelResult by remember { mutableStateOf<LevelResult?>(null) }
     var waitingForLandscape by rememberSaveable { mutableStateOf(false) }
     val view = LocalView.current
+    val context = LocalContext.current
+    val audioController = remember(context.applicationContext) {
+        GameAudioController(context.applicationContext)
+    }
+    DisposableEffect(audioController) {
+        onDispose { audioController.release() }
+    }
+    fun playSound(sound: GameSound) {
+        if (soundEnabled) audioController.play(sound, soundVolume)
+    }
     val calibrationPitchSamples = remember { mutableListOf<Float>() }
     val calibrationRollSamples = remember { mutableListOf<Float>() }
     val currentPitchDelta by rememberUpdatedState(rawPitch - neutralPitch)
@@ -117,6 +131,7 @@ fun GameScreen(
             val nextClock = tickRound(remainingSeconds, gameStatus)
             remainingSeconds = nextClock.remainingSeconds
             gameStatus = nextClock.status
+            if (nextClock.status == GameStatus.LOST) playSound(GameSound.GAME_OVER)
         }
     }
 
@@ -127,6 +142,7 @@ fun GameScreen(
         val damage = takeDamage(remainingHealth, gameStatus)
         remainingHealth = damage.remainingHealth
         gameStatus = damage.status
+        playSound(if (damage.status == GameStatus.LOST) GameSound.GAME_OVER else GameSound.DAMAGE)
         damageCooldownRemaining = DAMAGE_COOLDOWN_SECONDS
         tiltColliding = false
         if (vibrationEnabled) view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
@@ -161,17 +177,27 @@ fun GameScreen(
             ) && applyDamageAndRespawn()
         ) return
         checkpointAt(result.position, currentLevel, boardAspectRatio)?.let { checkpoint ->
+            if (checkpoint.id != activeCheckpointId) playSound(GameSound.CHECKPOINT)
             activeCheckpointId = checkpoint.id
             respawnPosition = checkpoint.position
         }
-        val updatedCollectedIds = collectedIds + collectibleIdsAt(result.position, currentLevel, boardAspectRatio)
+        val wasGoalUnlocked = isGoalUnlocked(currentLevel, collectedIds)
+        val foundIds = collectibleIdsAt(result.position, currentLevel, boardAspectRatio) - collectedIds
+        val updatedCollectedIds = collectedIds + foundIds
+        if (foundIds.isNotEmpty()) playSound(GameSound.KEY)
         collectedIds = updatedCollectedIds
-        if (result.collided && (!continuous || !tiltColliding)) collisionCount++
+        if (result.collided && (!continuous || !tiltColliding)) {
+            collisionCount++
+            playSound(GameSound.COLLISION)
+        }
         if (continuous) tiltColliding = result.collided
-        if (isGoalUnlocked(currentLevel, updatedCollectedIds) &&
+        val goalUnlocked = isGoalUnlocked(currentLevel, updatedCollectedIds)
+        if (!wasGoalUnlocked && goalUnlocked) playSound(GameSound.GOAL_UNLOCKED)
+        if (goalUnlocked &&
             isInsideGoal(result.position, currentLevel.goal, boardAspectRatio)
         ) {
             gameStatus = GameStatus.WON
+            playSound(GameSound.COMPLETE)
             levelResult = calculateLevelResult(currentLevel, remainingSeconds, remainingHealth, collisionCount)
             onLevelCompleted(currentLevelIndex, levelResult!!)
         }

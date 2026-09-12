@@ -90,6 +90,8 @@ class MainActivity : ComponentActivity() {
                             initialLevelIndex = selectedLevel!!,
                             initialSensitivity = settings.sensitivity,
                             vibrationEnabled = settings.vibrationEnabled,
+                            soundEnabled = settings.soundEnabled,
+                            soundVolume = settings.soundVolume,
                             onSensitivityChanged = { sensitivity ->
                                 val updated = settings.copy(sensitivity = sensitivity)
                                 settings = updated

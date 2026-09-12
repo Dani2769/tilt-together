@@ -18,6 +18,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -78,6 +79,21 @@ fun SettingsScreen(
                 }
                 SettingSwitch("Collision vibration", settings.vibrationEnabled) {
                     onSettingsChange(settings.copy(vibrationEnabled = it))
+                }
+                SettingSwitch("Sound effects", settings.soundEnabled) {
+                    onSettingsChange(settings.copy(soundEnabled = it))
+                }
+                Column {
+                    Text(
+                        "Sound volume ${(settings.soundVolume * 100).toInt()}%",
+                        color = if (settings.soundEnabled) Color(0xFFF7F4FF) else Color(0xFF6F688A)
+                    )
+                    Slider(
+                        value = settings.soundVolume,
+                        onValueChange = { onSettingsChange(settings.copy(soundVolume = it)) },
+                        enabled = settings.soundEnabled,
+                        valueRange = 0f..1f
+                    )
                 }
                 SettingSwitch("Keep screen awake while playing", settings.keepScreenAwake) {
                     onSettingsChange(settings.copy(keepScreenAwake = it))
