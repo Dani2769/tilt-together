@@ -95,6 +95,21 @@ fun SettingsScreen(
                         valueRange = 0f..1f
                     )
                 }
+                SettingSwitch("Background music", settings.musicEnabled) {
+                    onSettingsChange(settings.copy(musicEnabled = it))
+                }
+                Column {
+                    Text(
+                        "Music volume ${(settings.musicVolume * 100).toInt()}%",
+                        color = if (settings.musicEnabled) Color(0xFFF7F4FF) else Color(0xFF6F688A)
+                    )
+                    Slider(
+                        value = settings.musicVolume,
+                        onValueChange = { onSettingsChange(settings.copy(musicVolume = it)) },
+                        enabled = settings.musicEnabled,
+                        valueRange = 0f..1f
+                    )
+                }
                 SettingSwitch("Keep screen awake while playing", settings.keepScreenAwake) {
                     onSettingsChange(settings.copy(keepScreenAwake = it))
                 }

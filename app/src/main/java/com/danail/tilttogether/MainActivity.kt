@@ -92,6 +92,8 @@ class MainActivity : ComponentActivity() {
                             vibrationEnabled = settings.vibrationEnabled,
                             soundEnabled = settings.soundEnabled,
                             soundVolume = settings.soundVolume,
+                            musicEnabled = settings.musicEnabled,
+                            musicVolume = settings.musicVolume,
                             onSensitivityChanged = { sensitivity ->
                                 val updated = settings.copy(sensitivity = sensitivity)
                                 settings = updated

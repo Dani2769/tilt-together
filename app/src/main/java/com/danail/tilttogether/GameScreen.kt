@@ -47,6 +47,9 @@ import androidx.compose.ui.unit.dp
 import com.danail.tilttogether.ui.theme.TiltTogetherTheme
 import kotlinx.coroutines.delay
 import kotlin.math.sign
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.findViewTreeLifecycleOwner
 
 @Composable
 fun GameScreen(
@@ -55,6 +58,8 @@ fun GameScreen(
     vibrationEnabled: Boolean = true,
     soundEnabled: Boolean = true,
     soundVolume: Float = 0.7f,
+    musicEnabled: Boolean = true,
+    musicVolume: Float = 0.45f,
     onSensitivityChanged: (Sensitivity) -> Unit = {},
     onExitToLobby: () -> Unit = {},
     onLevelCompleted: (levelIndex: Int, result: LevelResult) -> Unit = { _, _ -> },
@@ -90,11 +95,33 @@ fun GameScreen(
     var waitingForLandscape by rememberSaveable { mutableStateOf(false) }
     val view = LocalView.current
     val context = LocalContext.current
+    val lifecycleOwner = view.findViewTreeLifecycleOwner()
+    var appInForeground by remember { mutableStateOf(true) }
     val audioController = remember(context.applicationContext) {
         GameAudioController(context.applicationContext)
     }
+    val musicController = remember(context.applicationContext) {
+        GameMusicController(context.applicationContext)
+    }
     DisposableEffect(audioController) {
-        onDispose { audioController.release() }
+        onDispose {
+            audioController.release()
+            musicController.release()
+        }
+    }
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_START -> appInForeground = true
+                Lifecycle.Event.ON_STOP -> appInForeground = false
+                else -> Unit
+            }
+        }
+        lifecycleOwner?.lifecycle?.addObserver(observer)
+        onDispose { lifecycleOwner?.lifecycle?.removeObserver(observer) }
+    }
+    LaunchedEffect(musicEnabled, musicVolume, isPaused, appInForeground) {
+        musicController.update(musicEnabled, musicVolume, isPaused || !appInForeground)
     }
     fun playSound(sound: GameSound) {
         if (soundEnabled) audioController.play(sound, soundVolume)

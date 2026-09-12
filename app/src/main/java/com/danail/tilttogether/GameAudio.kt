@@ -2,6 +2,7 @@ package com.danail.tilttogether
 
 import android.content.Context
 import android.media.AudioAttributes
+import android.media.MediaPlayer
 import android.media.SoundPool
 import java.io.File
 import java.io.FileOutputStream
@@ -101,4 +102,22 @@ class GameAudioController(context: Context) {
             GameSound.GAME_OVER to SoundSpec(listOf(360.0, 240.0, 120.0), 360)
         )
     }
+}
+
+class GameMusicController(context: Context) {
+    private val player = MediaPlayer.create(context, R.raw.arcade_euphoria)?.apply {
+        isLooping = true
+    }
+
+    fun update(enabled: Boolean, volume: Float, paused: Boolean) {
+        val safeVolume = volume.coerceIn(0f, 1f)
+        player?.setVolume(safeVolume, safeVolume)
+        if (enabled && !paused) {
+            if (player?.isPlaying == false) player.start()
+        } else if (player?.isPlaying == true) {
+            player.pause()
+        }
+    }
+
+    fun release() = player?.release()
 }

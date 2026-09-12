@@ -102,5 +102,7 @@ data class PlayerSettings(
     val vibrationEnabled: Boolean = true,
     val soundEnabled: Boolean = true,
     val soundVolume: Float = 0.7f,
+    val musicEnabled: Boolean = true,
+    val musicVolume: Float = 0.45f,
     val keepScreenAwake: Boolean = true
 )
