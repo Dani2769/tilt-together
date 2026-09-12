@@ -25,6 +25,28 @@ private const val SENSOR_SLOW_ALPHA = 0.12f
 private const val SENSOR_FAST_ALPHA = 0.35f
 private const val SENSOR_FAST_CHANGE_DEGREES = 6f
 
+// Signed shortest distance across the -180/180 degree boundary.
+fun angleDelta(current: Float, neutral: Float): Float =
+    ((current - neutral + 180f) % 360f + 360f) % 360f - 180f
+
+// Speed is measured relative to the shorter board dimension on both axes.
+fun tiltDisplacement(input: TiltInput, speed: Float, seconds: Float, aspectRatio: Float): TiltInput {
+    val aspect = aspectRatio.coerceAtLeast(0.01f)
+    val distance = speed * seconds
+    return TiltInput(
+        input.x * distance / maxOf(aspect, 1f),
+        input.y * distance / maxOf(1f / aspect, 1f)
+    )
+}
+
+fun stableCalibrationAngle(samples: List<Float>): Float? {
+    if (samples.size < 10 || samples.any { !it.isFinite() }) return null
+    val reference = samples.first()
+    val offsets = samples.map { angleDelta(it, reference) }
+    if (offsets.max() - offsets.min() > 2f) return null
+    return averageAngles(samples)
+}
+
 fun processTilt(
     pitchDelta: Float,
     rollDelta: Float,
@@ -85,11 +107,13 @@ fun averageAngles(angles: List<Float>): Float {
 @Composable
 internal fun TiltSensorEffect(
     onReading: (pitch: Float, roll: Float) -> Unit,
-    onAvailabilityChanged: (Boolean) -> Unit
+    onAvailabilityChanged: (Boolean) -> Unit,
+    onCalibrationReading: (pitch: Float, roll: Float) -> Unit = { _, _ -> }
 ) {
     val context = LocalContext.current
     val currentOnReading by rememberUpdatedState(onReading)
     val currentOnAvailabilityChanged by rememberUpdatedState(onAvailabilityChanged)
+    val currentCalibrationReading by rememberUpdatedState(onCalibrationReading)
 
     DisposableEffect(context) {
         val sensorManager = context.getSystemService(Context.SENSOR_SERVICE) as SensorManager
@@ -116,6 +140,7 @@ internal fun TiltSensorEffect(
                 SensorManager.getOrientation(remappedMatrix, orientation)
                 val pitch = Math.toDegrees(orientation[1].toDouble()).toFloat()
                 val roll = Math.toDegrees(orientation[2].toDouble()).toFloat()
+                currentCalibrationReading(pitch, roll)
                 if (!hasReading) {
                     filteredPitch = pitch
                     filteredRoll = roll

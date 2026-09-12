@@ -97,6 +97,7 @@ fun GameScreen(
     var neutralRoll by remember { mutableStateOf(0f) }
     var isCalibrated by remember { mutableStateOf(false) }
     var isCalibrating by remember { mutableStateOf(false) }
+    var calibrationMessage by remember { mutableStateOf("Hold still in a comfortable position.") }
     var isPaused by remember { mutableStateOf(false) }
     var sensorAvailable by remember { mutableStateOf(false) }
     var tiltColliding by remember { mutableStateOf(false) }
@@ -139,8 +140,8 @@ fun GameScreen(
     }
     val calibrationPitchSamples = remember { mutableListOf<Float>() }
     val calibrationRollSamples = remember { mutableListOf<Float>() }
-    val currentPitchDelta by rememberUpdatedState(rawPitch - neutralPitch)
-    val currentRollDelta by rememberUpdatedState(rawRoll - neutralRoll)
+    val currentPitchDelta by rememberUpdatedState(angleDelta(rawPitch, neutralPitch))
+    val currentRollDelta by rememberUpdatedState(angleDelta(rawRoll, neutralRoll))
     val currentSensitivity by rememberUpdatedState(sensitivity)
     val runtimeSettings = PlayerSettings(
         sensitivity = sensitivity,
@@ -155,6 +156,8 @@ fun GameScreen(
         onReading = { pitch, roll ->
             rawPitch = pitch
             rawRoll = roll
+        },
+        onCalibrationReading = { pitch, roll ->
             if (isCalibrating) {
                 calibrationPitchSamples += pitch
                 calibrationRollSamples += roll
@@ -165,12 +168,28 @@ fun GameScreen(
 
     LaunchedEffect(isCalibrating) {
         if (isCalibrating) {
-            delay(1_000)
-            if (calibrationPitchSamples.isNotEmpty()) {
-                neutralPitch = averageAngles(calibrationPitchSamples)
-                neutralRoll = averageAngles(calibrationRollSamples)
-                isCalibrated = true
+            calibrationMessage = "Hold still in a comfortable position."
+            var attempts = 0
+            while (isCalibrating && attempts < 10) {
+                calibrationPitchSamples.clear()
+                calibrationRollSamples.clear()
+                delay(1_000)
+                val pitch = stableCalibrationAngle(calibrationPitchSamples)
+                val roll = stableCalibrationAngle(calibrationRollSamples)
+                // Wait for the gameplay filter to catch up after rotating the phone.
+                if (pitch != null && roll != null &&
+                    kotlin.math.abs(angleDelta(rawPitch, pitch)) <= 0.5f &&
+                    kotlin.math.abs(angleDelta(rawRoll, roll)) <= 0.5f
+                ) {
+                    neutralPitch = pitch
+                    neutralRoll = roll
+                    isCalibrated = true
+                    break
+                }
+                calibrationMessage = "Waiting for a steady hold. Keep the phone still."
+                attempts++
             }
+            if (!isCalibrated) calibrationMessage = "Could not get steady readings. Hold still and try again."
             isCalibrating = false
         }
     }
@@ -319,8 +338,9 @@ fun GameScreen(
             verticalActive = processed.verticalActive
             val slowdownMultiplier = if (wallSlowdownRemaining > 0f) WALL_SLOWDOWN_MULTIPLIER else 1f
             val speed = TILT_SPEED_PER_SECOND * currentSensitivity.speedMultiplier * slowdownMultiplier
-            val dx = processed.input.x * speed * elapsedSeconds
-            val dy = processed.input.y * speed * elapsedSeconds
+            val displacement = tiltDisplacement(processed.input, speed, elapsedSeconds, boardAspectRatio)
+            val dx = displacement.x
+            val dy = displacement.y
             if (dx != 0f || dy != 0f) {
                 move(dx, dy, continuous = true)
             } else {
@@ -414,6 +434,7 @@ fun GameScreen(
         LaunchedEffect(isLandscape) {
             isCalibrated = false
             tiltColliding = false
+            isCalibrating = false
         }
 
         LaunchedEffect(isLandscape, waitingForLandscape) {
@@ -435,6 +456,7 @@ fun GameScreen(
                 rawRoll = rawRoll,
                 sensorAvailable = sensorAvailable,
                 isCalibrating = isCalibrating,
+                calibrationMessage = calibrationMessage,
                 sensitivity = sensitivity,
                 isLandscape = isLandscape,
                 onCalibrate = onCalibrate,
@@ -532,6 +554,7 @@ private fun CalibrationScreen(
     rawRoll: Float,
     sensorAvailable: Boolean,
     isCalibrating: Boolean,
+    calibrationMessage: String,
     sensitivity: Sensitivity,
     isLandscape: Boolean,
     onCalibrate: () -> Unit,
@@ -562,7 +585,8 @@ private fun CalibrationScreen(
                     color = Color(0xFFF7F4FF)
                 )
                 Text(
-                    if (isCalibrating) "Keep the phone still and level." else "Hold the phone comfortably, then calibrate. The timer starts when calibration finishes.",
+                    if (isCalibrating || calibrationMessage.startsWith("Could not")) calibrationMessage
+                    else "Hold the phone comfortably, then calibrate. The timer starts when calibration finishes.",
                     style = if (isLandscape) MaterialTheme.typography.bodySmall else MaterialTheme.typography.bodyMedium,
                     color = Color(0xFFB8B2D8),
                     maxLines = 2
