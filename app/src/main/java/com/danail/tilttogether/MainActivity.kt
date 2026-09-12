@@ -94,6 +94,11 @@ class MainActivity : ComponentActivity() {
                             soundVolume = settings.soundVolume,
                             musicEnabled = settings.musicEnabled,
                             musicVolume = settings.musicVolume,
+                            onSettingsChanged = { updated ->
+                                val saved = updated.copy(keepScreenAwake = settings.keepScreenAwake)
+                                settings = saved
+                                repository.saveSettings(saved)
+                            },
                             onSensitivityChanged = { sensitivity ->
                                 val updated = settings.copy(sensitivity = sensitivity)
                                 settings = updated

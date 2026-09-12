@@ -3,6 +3,8 @@ package com.danail.tilttogether
 import android.view.HapticFeedbackConstants
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -21,7 +23,9 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -60,6 +64,7 @@ fun GameScreen(
     soundVolume: Float = 0.7f,
     musicEnabled: Boolean = true,
     musicVolume: Float = 0.45f,
+    onSettingsChanged: (PlayerSettings) -> Unit = {},
     onSensitivityChanged: (Sensitivity) -> Unit = {},
     onExitToLobby: () -> Unit = {},
     onLevelCompleted: (levelIndex: Int, result: LevelResult) -> Unit = { _, _ -> },
@@ -131,6 +136,14 @@ fun GameScreen(
     val currentPitchDelta by rememberUpdatedState(rawPitch - neutralPitch)
     val currentRollDelta by rememberUpdatedState(rawRoll - neutralRoll)
     val currentSensitivity by rememberUpdatedState(sensitivity)
+    val runtimeSettings = PlayerSettings(
+        sensitivity = sensitivity,
+        vibrationEnabled = vibrationEnabled,
+        soundEnabled = soundEnabled,
+        soundVolume = soundVolume,
+        musicEnabled = musicEnabled,
+        musicVolume = musicVolume
+    )
 
     TiltSensorEffect(
         onReading = { pitch, roll ->
@@ -436,7 +449,9 @@ fun GameScreen(
                 onExitToLobby = onExitToLobby,
                 onReset = ::reset,
                 onNextLevel = ::nextLevel,
-                levelResult = levelResult
+                levelResult = levelResult,
+                playerSettings = runtimeSettings,
+                onSettingsChanged = onSettingsChanged
             )
         }
     }
@@ -578,9 +593,12 @@ private fun GameplayLayout(
     onExitToLobby: () -> Unit,
     onReset: () -> Unit,
     onNextLevel: () -> Unit,
-    levelResult: LevelResult?
+    levelResult: LevelResult?,
+    playerSettings: PlayerSettings,
+    onSettingsChanged: (PlayerSettings) -> Unit
 ) {
     var hudExpanded by remember { mutableStateOf(false) }
+    var settingsExpanded by remember { mutableStateOf(false) }
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val hudWidthFraction = if (maxWidth > maxHeight) 0.44f else 0.92f
         GameBoardWithResult(
@@ -600,8 +618,11 @@ private fun GameplayLayout(
             ) {
                 GameHud(
                     level, levelIndex, collisionCount, collectedIds.size,
-                    sensitivity, onSensitivityChange, onPause, onExitToLobby, onReset,
-                    Modifier.padding(12.dp)
+                    onOpenSettings = { settingsExpanded = true; onPause() },
+                    onPause = onPause,
+                    onExitToLobby = onExitToLobby,
+                    onReset = onReset,
+                    modifier = Modifier.padding(12.dp)
                 )
             }
         }
@@ -646,6 +667,19 @@ private fun GameplayLayout(
                     contentColor = Color(0xFF28F0FF)
                 )
             ) { Text(if (hudExpanded) "Close" else "HUD") }
+        } else if (settingsExpanded) {
+            InGameSettingsOverlay(
+                settings = playerSettings.copy(sensitivity = sensitivity),
+                onSettingsChange = { updated ->
+                    onSensitivityChange(updated.sensitivity)
+                    onSettingsChanged(updated)
+                },
+                onRecalibrate = {
+                    settingsExpanded = false
+                    onRecalibrate()
+                },
+                onClose = { settingsExpanded = false; onResume() }
+            )
         } else {
             PauseOverlay(onResume, onRecalibrate, onReset, onExitToLobby)
         }
@@ -658,8 +692,7 @@ private fun GameHud(
     levelIndex: Int,
     hits: Int,
     collectedCount: Int,
-    sensitivity: Sensitivity,
-    onSensitivityChange: (Sensitivity) -> Unit,
+    onOpenSettings: () -> Unit,
     onPause: () -> Unit,
     onExitToLobby: () -> Unit,
     onReset: () -> Unit,
@@ -673,10 +706,97 @@ private fun GameHud(
                 MetricCard("KEYS", "$collectedCount/${level.collectibles.size}", Modifier.weight(1f), Color(0xFFFFE45E))
             }
             TextButton(onClick = onPause) { Text("Pause") }
+            TextButton(onClick = onOpenSettings) { Text("⚙ Settings") }
             TextButton(onClick = onReset) { Text("Reset") }
             TextButton(onClick = onExitToLobby) { Text("Lobby") }
         }
-        SensitivitySelector(sensitivity, onSensitivityChange, compact = true)
+    }
+}
+
+@Composable
+private fun InGameSettingsOverlay(
+    settings: PlayerSettings,
+    onSettingsChange: (PlayerSettings) -> Unit,
+    onRecalibrate: () -> Unit,
+    onClose: () -> Unit
+) {
+    Surface(Modifier.fillMaxSize(), color = Color(0xE605030E)) {
+        Box(Modifier.fillMaxSize().padding(16.dp), contentAlignment = Alignment.Center) {
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth(0.72f)
+                    .border(1.dp, Color(0xFF8B5CFF), RoundedCornerShape(24.dp)),
+                shape = RoundedCornerShape(24.dp),
+                color = Color(0xFF15112B)
+            ) {
+                Column(
+                    modifier = Modifier
+                        .verticalScroll(rememberScrollState())
+                        .padding(20.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text(
+                        "⚙ GAME SETTINGS",
+                        style = MaterialTheme.typography.headlineSmall,
+                        fontWeight = FontWeight.Black,
+                        color = Color(0xFF28F0FF)
+                    )
+                    SensitivitySelector(
+                        sensitivity = settings.sensitivity,
+                        onSensitivityChange = { onSettingsChange(settings.copy(sensitivity = it)) },
+                        compact = false
+                    )
+                    InGameSettingSwitch("Collision vibration", settings.vibrationEnabled) {
+                        onSettingsChange(settings.copy(vibrationEnabled = it))
+                    }
+                    InGameSettingSwitch("Sound effects", settings.soundEnabled) {
+                        onSettingsChange(settings.copy(soundEnabled = it))
+                    }
+                    InGameVolumeSlider("SFX", settings.soundVolume, settings.soundEnabled) {
+                        onSettingsChange(settings.copy(soundVolume = it))
+                    }
+                    InGameSettingSwitch("Background music", settings.musicEnabled) {
+                        onSettingsChange(settings.copy(musicEnabled = it))
+                    }
+                    InGameVolumeSlider("MUSIC", settings.musicVolume, settings.musicEnabled) {
+                        onSettingsChange(settings.copy(musicVolume = it))
+                    }
+                    OutlinedButton(onClick = onRecalibrate, modifier = Modifier.fillMaxWidth()) {
+                        Text("RECALIBRATE")
+                    }
+                    Button(onClick = onClose, modifier = Modifier.fillMaxWidth()) {
+                        Text("DONE", fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun InGameSettingSwitch(label: String, checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
+    Row(
+        Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(label, color = Color(0xFFF7F4FF))
+        Switch(checked = checked, onCheckedChange = onCheckedChange)
+    }
+}
+
+@Composable
+private fun InGameVolumeSlider(label: String, value: Float, enabled: Boolean, onValueChange: (Float) -> Unit) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text("$label ${(value * 100).toInt()}%", modifier = Modifier.width(100.dp), color = Color(0xFFB8B2D8))
+        Slider(
+            value = value,
+            onValueChange = onValueChange,
+            enabled = enabled,
+            valueRange = 0f..1f,
+            modifier = Modifier.weight(1f)
+        )
     }
 }
 
