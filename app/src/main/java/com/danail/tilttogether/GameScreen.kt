@@ -1,6 +1,7 @@
 package com.danail.tilttogether
 
 import android.view.HapticFeedbackConstants
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -485,7 +486,7 @@ fun GameScreen(
                 onRecalibrate = {
                     calibrationPitchSamples.clear()
                     calibrationRollSamples.clear()
-                    isPaused = false
+                    isPaused = true
                     isCalibrated = false
                     isCalibrating = true
                 },
@@ -649,35 +650,16 @@ private fun GameplayLayout(
     tutorialTip: TutorialTip?,
     onDismissTutorial: (TutorialTip) -> Unit
 ) {
-    var hudExpanded by remember { mutableStateOf(false) }
     var settingsExpanded by remember { mutableStateOf(false) }
+    BackHandler {
+        if (settingsExpanded) settingsExpanded = false else onPause()
+    }
     BoxWithConstraints(Modifier.fillMaxSize()) {
-        val hudWidthFraction = if (maxWidth > maxHeight) 0.44f else 0.92f
         GameBoardWithResult(
             level, ballPosition, obstacles, collectedIds, activeCheckpointId, levelElapsedSeconds,
             damageImmune, wallPenaltyActive, gameStatus, collisionCount, remainingSeconds,
             remainingHealth, levelIndex, onReset, onNextLevel, Modifier.fillMaxSize(), levelResult
         )
-        if (hudExpanded) {
-            Surface(
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .fillMaxWidth(hudWidthFraction)
-                    .padding(top = 64.dp, end = 12.dp),
-                shape = RoundedCornerShape(20.dp),
-                color = Color(0xF015112B),
-                tonalElevation = 6.dp
-            ) {
-                GameHud(
-                    level, levelIndex, collisionCount, collectedIds.size,
-                    onOpenSettings = { settingsExpanded = true; onPause() },
-                    onPause = onPause,
-                    onExitToLobby = onExitToLobby,
-                    onReset = onReset,
-                    modifier = Modifier.padding(12.dp)
-                )
-            }
-        }
         Row(
             modifier = Modifier.align(Alignment.TopStart).padding(12.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -722,13 +704,13 @@ private fun GameplayLayout(
         }
         if (!isPaused) {
             Button(
-                onClick = { hudExpanded = !hudExpanded },
+                onClick = onPause,
                 modifier = Modifier.align(Alignment.TopEnd).padding(12.dp),
                 colors = ButtonDefaults.buttonColors(
                     containerColor = Color(0xE0211A42),
                     contentColor = Color(0xFF28F0FF)
                 )
-            ) { Text(if (hudExpanded) "Close" else "HUD") }
+            ) { Text("Pause / Menu") }
         } else if (settingsExpanded) {
             InGameSettingsOverlay(
                 settings = playerSettings.copy(sensitivity = sensitivity),
@@ -740,10 +722,17 @@ private fun GameplayLayout(
                     settingsExpanded = false
                     onRecalibrate()
                 },
-                onClose = { settingsExpanded = false; onResume() }
+                onClose = { settingsExpanded = false }
             )
         } else {
-            PauseOverlay(onResume, onRecalibrate, onReset, onExitToLobby)
+            PauseOverlay(
+                onResume = onResume,
+                onOpenSettings = { settingsExpanded = true },
+                onReset = onReset,
+                onExitToLobby = onExitToLobby
+            ) {
+                GameHud(level, levelIndex, collisionCount, collectedIds.size)
+            }
         }
     }
 }
@@ -776,10 +765,6 @@ private fun GameHud(
     levelIndex: Int,
     hits: Int,
     collectedCount: Int,
-    onOpenSettings: () -> Unit,
-    onPause: () -> Unit,
-    onExitToLobby: () -> Unit,
-    onReset: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     Column(modifier, horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -789,10 +774,6 @@ private fun GameHud(
             if (level.collectibles.isNotEmpty()) {
                 MetricCard("KEYS", "$collectedCount/${level.collectibles.size}", Modifier.weight(1f), Color(0xFFFFE45E))
             }
-            TextButton(onClick = onPause) { Text("Pause") }
-            TextButton(onClick = onOpenSettings) { Text("⚙ Settings") }
-            TextButton(onClick = onReset) { Text("Reset") }
-            TextButton(onClick = onExitToLobby) { Text("Lobby") }
         }
     }
 }
@@ -831,6 +812,9 @@ private fun InGameSettingsOverlay(
                         onSensitivityChange = { onSettingsChange(settings.copy(sensitivity = it)) },
                         compact = false
                     )
+                    OutlinedButton(onClick = onRecalibrate, modifier = Modifier.fillMaxWidth()) {
+                        Text("RECALIBRATE")
+                    }
                     InGameSettingSwitch("Collision vibration", settings.vibrationEnabled) {
                         onSettingsChange(settings.copy(vibrationEnabled = it))
                     }
@@ -846,11 +830,8 @@ private fun InGameSettingsOverlay(
                     InGameVolumeSlider("MUSIC", settings.musicVolume, settings.musicEnabled) {
                         onSettingsChange(settings.copy(musicVolume = it))
                     }
-                    OutlinedButton(onClick = onRecalibrate, modifier = Modifier.fillMaxWidth()) {
-                        Text("RECALIBRATE")
-                    }
                     Button(onClick = onClose, modifier = Modifier.fillMaxWidth()) {
-                        Text("DONE", fontWeight = FontWeight.Bold)
+                        Text("BACK TO MENU", fontWeight = FontWeight.Bold)
                     }
                 }
             }
@@ -887,25 +868,27 @@ private fun InGameVolumeSlider(label: String, value: Float, enabled: Boolean, on
 @Composable
 private fun PauseOverlay(
     onResume: () -> Unit,
-    onRecalibrate: () -> Unit,
+    onOpenSettings: () -> Unit,
     onReset: () -> Unit,
-    onExitToLobby: () -> Unit
+    onExitToLobby: () -> Unit,
+    stats: @Composable () -> Unit
 ) {
     Surface(Modifier.fillMaxSize(), color = Color(0xCC05030E)) {
-        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        Box(Modifier.fillMaxSize().padding(16.dp), contentAlignment = Alignment.Center) {
             Surface(
                 shape = RoundedCornerShape(24.dp),
                 color = Color(0xFF15112B),
                 modifier = Modifier.fillMaxWidth(0.72f).border(1.dp, Color(0xFF8B5CFF), RoundedCornerShape(24.dp))
             ) {
                 Column(
-                    Modifier.padding(22.dp),
+                    Modifier.verticalScroll(rememberScrollState()).padding(22.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Text("PAUSED", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Black, color = Color(0xFF28F0FF))
+                    stats()
                     Button(onClick = onResume, modifier = Modifier.fillMaxWidth()) { Text("RESUME") }
-                    Button(onClick = onRecalibrate, modifier = Modifier.fillMaxWidth()) { Text("RECALIBRATE") }
+                    Button(onClick = onOpenSettings, modifier = Modifier.fillMaxWidth()) { Text("⚙ SETTINGS") }
                     TextButton(onClick = onReset) { Text("Restart level") }
                     TextButton(onClick = onExitToLobby) { Text("Return to lobby") }
                 }
