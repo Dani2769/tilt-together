@@ -106,6 +106,17 @@ class ProgressRepository(context: Context) {
             .apply()
     }
 
+    fun loadDismissedTutorials(): Set<String> =
+        preferences.getStringSet("dismissed_tutorials", emptySet())?.toSet().orEmpty()
+
+    fun saveDismissedTutorials(ids: Set<String>) {
+        preferences.edit().putStringSet("dismissed_tutorials", ids).apply()
+    }
+
+    fun resetTutorials() {
+        preferences.edit().remove("dismissed_tutorials").apply()
+    }
+
     fun resetProgress() {
         preferences.edit().apply {
             remove("unlocked_level")

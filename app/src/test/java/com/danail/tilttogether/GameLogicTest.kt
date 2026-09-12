@@ -381,6 +381,13 @@ class GameLogicTest {
     }
 
     @Test
+    fun allTutorialIdsAreUnique() {
+        val ids = GAME_LEVELS.flatMap { level -> level.tutorialTips.map { it.id } }
+
+        assertEquals(ids.size, ids.distinct().size)
+    }
+
+    @Test
     fun everyMovingObstacleStaysInsideItsBoard() {
         GAME_LEVELS.flatMap { it.movingObstacles }.forEach { moving ->
             when (moving.axis) {

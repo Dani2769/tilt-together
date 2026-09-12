@@ -31,6 +31,7 @@ class MainActivity : ComponentActivity() {
                 val repository = remember { ProgressRepository(applicationContext) }
                 var progress by remember { mutableStateOf(repository.load()) }
                 var settings by remember { mutableStateOf(repository.loadSettings()) }
+                var dismissedTutorials by remember { mutableStateOf(repository.loadDismissedTutorials()) }
                 var selectedLevel by rememberSaveable { mutableStateOf<Int?>(null) }
                 var settingsOpen by rememberSaveable { mutableStateOf(false) }
                 DisposableEffect(settings.keepScreenAwake, selectedLevel) {
@@ -70,6 +71,10 @@ class MainActivity : ComponentActivity() {
                                 repository.resetProgress()
                                 progress = GameProgress()
                             },
+                            onResetTutorials = {
+                                repository.resetTutorials()
+                                dismissedTutorials = emptySet()
+                            },
                             onBack = { settingsOpen = false },
                             modifier = Modifier.padding(innerPadding)
                         )
@@ -98,6 +103,12 @@ class MainActivity : ComponentActivity() {
                                 val saved = updated.copy(keepScreenAwake = settings.keepScreenAwake)
                                 settings = saved
                                 repository.saveSettings(saved)
+                            },
+                            dismissedTutorialIds = dismissedTutorials,
+                            onTutorialDismissed = { id ->
+                                val updated = dismissedTutorials + id
+                                dismissedTutorials = updated
+                                repository.saveDismissedTutorials(updated)
                             },
                             onSensitivityChanged = { sensitivity ->
                                 val updated = settings.copy(sensitivity = sensitivity)

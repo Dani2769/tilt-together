@@ -28,6 +28,8 @@ data class HazardZone(val id: String, val bounds: Obstacle)
 
 data class Checkpoint(val id: String, val position: BallPosition)
 
+data class TutorialTip(val id: String, val title: String, val message: String)
+
 enum class Difficulty { EASY, MEDIUM, HARD }
 
 data class GameLevel(
@@ -43,7 +45,8 @@ data class GameLevel(
     val movingObstacles: List<MovingObstacle> = emptyList(),
     val collectibles: List<Collectible> = emptyList(),
     val hazards: List<HazardZone> = emptyList(),
-    val checkpoints: List<Checkpoint> = emptyList()
+    val checkpoints: List<Checkpoint> = emptyList(),
+    val tutorialTips: List<TutorialTip> = emptyList()
 )
 
 data class MoveResult(val position: BallPosition, val collided: Boolean)

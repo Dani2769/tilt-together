@@ -14,6 +14,10 @@ internal val GAME_LEVELS = listOf(
             Obstacle(0.32f, 0.06f, 0.39f, 0.57f),
             Obstacle(0.39f, 0.50f, 0.75f, 0.57f),
             Obstacle(0.68f, 0.28f, 0.75f, 0.57f)
+        ),
+        tutorialTips = listOf(
+            TutorialTip("tilt", "TILT TO MOVE", "Gently tilt the phone to guide the ball."),
+            TutorialTip("wall-overload", "AVOID RAPID HITS", "Three quick wall hits briefly slow the ball.")
         )
     ),
     GameLevel(
@@ -33,7 +37,11 @@ internal val GAME_LEVELS = listOf(
         movingObstacles = listOf(
             MovingObstacle(Obstacle(0.43f, 0.42f, 0.52f, 0.48f), MovementAxis.HORIZONTAL, 0.30f, 4.5f)
         ),
-        collectibles = listOf(Collectible("zigzag-key", BallPosition(0.82f, 0.44f)))
+        collectibles = listOf(Collectible("zigzag-key", BallPosition(0.82f, 0.44f))),
+        tutorialTips = listOf(
+            TutorialTip("keys", "COLLECT THE KEY", "The goal stays locked until every key is collected."),
+            TutorialTip("moving-obstacles", "WATCH THE BARRIERS", "Moving barriers remove one heart and reset the ball.")
+        )
     ),
     GameLevel(
         name = "Axis Relay",
@@ -78,6 +86,9 @@ internal val GAME_LEVELS = listOf(
         collectibles = listOf(Collectible("gates-key", BallPosition(0.50f, 0.50f))),
         hazards = listOf(
             HazardZone("gates-hazard", Obstacle(0.40f, 0.59f, 0.60f, 0.68f))
+        ),
+        tutorialTips = listOf(
+            TutorialTip("hazards", "DANGER ZONE", "Red hazard zones remove one heart and respawn the ball.")
         )
     ),
     GameLevel(
@@ -108,6 +119,9 @@ internal val GAME_LEVELS = listOf(
         ),
         checkpoints = listOf(
             Checkpoint("current-checkpoint", BallPosition(0.50f, 0.50f))
+        ),
+        tutorialTips = listOf(
+            TutorialTip("checkpoints", "ACTIVATE CHECKPOINTS", "Touch a cyan checkpoint to update your respawn point.")
         )
     )
 )

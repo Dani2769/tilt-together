@@ -40,10 +40,12 @@ fun SettingsScreen(
     settings: PlayerSettings,
     onSettingsChange: (PlayerSettings) -> Unit,
     onResetProgress: () -> Unit,
+    onResetTutorials: () -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     var confirmReset by remember { mutableStateOf(false) }
+    var showHelp by remember { mutableStateOf(false) }
     Column(
         modifier
             .fillMaxSize()
@@ -112,6 +114,20 @@ fun SettingsScreen(
                 }
                 SettingSwitch("Keep screen awake while playing", settings.keepScreenAwake) {
                     onSettingsChange(settings.copy(keepScreenAwake = it))
+                }
+                TextButton(onClick = { showHelp = !showHelp }, modifier = Modifier.fillMaxWidth()) {
+                    Text(if (showHelp) "HIDE HOW TO PLAY" else "HOW TO PLAY")
+                }
+                if (showHelp) {
+                    GAME_LEVELS.flatMap { it.tutorialTips }.distinctBy { it.id }.forEach { tip ->
+                        Column {
+                            Text(tip.title, color = Color(0xFF28F0FF), fontWeight = FontWeight.Bold)
+                            Text(tip.message, color = Color(0xFFB8B2D8), style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                    TextButton(onClick = onResetTutorials, modifier = Modifier.fillMaxWidth()) {
+                        Text("SHOW TUTORIAL HINTS AGAIN", color = Color(0xFFFFE45E))
+                    }
                 }
                 Button(
                     onClick = { confirmReset = true },

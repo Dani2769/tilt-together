@@ -1,6 +1,9 @@
 package com.danail.tilttogether
 
 import android.view.HapticFeedbackConstants
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.rememberScrollState
@@ -65,6 +68,8 @@ fun GameScreen(
     musicEnabled: Boolean = true,
     musicVolume: Float = 0.45f,
     onSettingsChanged: (PlayerSettings) -> Unit = {},
+    dismissedTutorialIds: Set<String> = emptySet(),
+    onTutorialDismissed: (String) -> Unit = {},
     onSensitivityChanged: (Sensitivity) -> Unit = {},
     onExitToLobby: () -> Unit = {},
     onLevelCompleted: (levelIndex: Int, result: LevelResult) -> Unit = { _, _ -> },
@@ -98,6 +103,7 @@ fun GameScreen(
     var sensitivity by remember { mutableStateOf(initialSensitivity) }
     var levelResult by remember { mutableStateOf<LevelResult?>(null) }
     var waitingForLandscape by rememberSaveable { mutableStateOf(false) }
+    var activeTutorialTip by remember { mutableStateOf<TutorialTip?>(null) }
     val view = LocalView.current
     val context = LocalContext.current
     val lifecycleOwner = view.findViewTreeLifecycleOwner()
@@ -176,6 +182,21 @@ fun GameScreen(
             remainingSeconds = nextClock.remainingSeconds
             gameStatus = nextClock.status
             if (nextClock.status == GameStatus.LOST) playSound(GameSound.GAME_OVER)
+        }
+    }
+
+    LaunchedEffect(currentLevelIndex, gameStatus, isCalibrated, isPaused, dismissedTutorialIds) {
+        activeTutorialTip = null
+        if (gameStatus == GameStatus.PLAYING && isCalibrated && !isPaused) {
+            val tip = currentLevel.tutorialTips.firstOrNull { it.id !in dismissedTutorialIds }
+            if (tip != null) {
+                activeTutorialTip = tip
+                delay(4_500)
+                if (activeTutorialTip?.id == tip.id) {
+                    activeTutorialTip = null
+                    onTutorialDismissed(tip.id)
+                }
+            }
         }
     }
 
@@ -451,7 +472,12 @@ fun GameScreen(
                 onNextLevel = ::nextLevel,
                 levelResult = levelResult,
                 playerSettings = runtimeSettings,
-                onSettingsChanged = onSettingsChanged
+                onSettingsChanged = onSettingsChanged,
+                tutorialTip = activeTutorialTip,
+                onDismissTutorial = { tip ->
+                    activeTutorialTip = null
+                    onTutorialDismissed(tip.id)
+                }
             )
         }
     }
@@ -595,7 +621,9 @@ private fun GameplayLayout(
     onNextLevel: () -> Unit,
     levelResult: LevelResult?,
     playerSettings: PlayerSettings,
-    onSettingsChanged: (PlayerSettings) -> Unit
+    onSettingsChanged: (PlayerSettings) -> Unit,
+    tutorialTip: TutorialTip?,
+    onDismissTutorial: (TutorialTip) -> Unit
 ) {
     var hudExpanded by remember { mutableStateOf(false) }
     var settingsExpanded by remember { mutableStateOf(false) }
@@ -658,6 +686,16 @@ private fun GameplayLayout(
                 }
             }
         }
+        AnimatedVisibility(
+            visible = tutorialTip != null && !isPaused,
+            enter = fadeIn(),
+            exit = fadeOut(),
+            modifier = Modifier.align(Alignment.BottomCenter).padding(20.dp)
+        ) {
+            tutorialTip?.let { tip ->
+                TutorialBanner(tip = tip, onDismiss = { onDismissTutorial(tip) })
+            }
+        }
         if (!isPaused) {
             Button(
                 onClick = { hudExpanded = !hudExpanded },
@@ -682,6 +720,28 @@ private fun GameplayLayout(
             )
         } else {
             PauseOverlay(onResume, onRecalibrate, onReset, onExitToLobby)
+        }
+    }
+}
+
+@Composable
+private fun TutorialBanner(tip: TutorialTip, onDismiss: () -> Unit) {
+    Surface(
+        shape = RoundedCornerShape(18.dp),
+        color = Color(0xF0211A42),
+        tonalElevation = 8.dp,
+        modifier = Modifier.border(1.dp, Color(0xFF28F0FF), RoundedCornerShape(18.dp))
+    ) {
+        Row(
+            modifier = Modifier.padding(start = 16.dp, top = 10.dp, bottom = 10.dp, end = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Column(Modifier.weight(1f, fill = false)) {
+                Text(tip.title, color = Color(0xFF28F0FF), fontWeight = FontWeight.Black)
+                Text(tip.message, color = Color(0xFFF7F4FF), style = MaterialTheme.typography.bodySmall)
+            }
+            TextButton(onClick = onDismiss) { Text("GOT IT", color = Color(0xFFFFE45E)) }
         }
     }
 }
