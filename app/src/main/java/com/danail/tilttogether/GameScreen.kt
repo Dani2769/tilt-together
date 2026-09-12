@@ -32,10 +32,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.tooling.preview.Preview
@@ -77,6 +79,7 @@ fun GameScreen(
     var tiltColliding by remember { mutableStateOf(false) }
     var sensitivity by remember { mutableStateOf(initialSensitivity) }
     var levelResult by remember { mutableStateOf<LevelResult?>(null) }
+    var waitingForLandscape by rememberSaveable { mutableStateOf(false) }
     val view = LocalView.current
     val calibrationPitchSamples = remember { mutableListOf<Float>() }
     val calibrationRollSamples = remember { mutableListOf<Float>() }
@@ -248,6 +251,7 @@ fun GameScreen(
         tiltColliding = false
         isCalibrated = false
         levelResult = null
+        waitingForLandscape = false
     }
 
     val statusMessage = when (gameStatus) {
@@ -274,14 +278,17 @@ fun GameScreen(
                 )
             )
     ) {
+        val isLandscape = maxWidth > maxHeight
         val onCalibrate = {
             calibrationPitchSamples.clear()
             calibrationRollSamples.clear()
             isCalibrated = false
-            isCalibrating = true
+            if (isLandscape) {
+                isCalibrating = true
+            } else {
+                waitingForLandscape = true
+            }
         }
-        val isLandscape = maxWidth > maxHeight
-
         LaunchedEffect(maxWidth, maxHeight) {
             boardAspectRatio = maxWidth.value / maxHeight.value
         }
@@ -291,7 +298,18 @@ fun GameScreen(
             tiltColliding = false
         }
 
-        if (gameStatus == GameStatus.PLAYING && !isCalibrated) {
+        LaunchedEffect(isLandscape, waitingForLandscape) {
+            if (isLandscape && waitingForLandscape) {
+                waitingForLandscape = false
+                calibrationPitchSamples.clear()
+                calibrationRollSamples.clear()
+                isCalibrating = true
+            }
+        }
+
+        if (waitingForLandscape && !isLandscape) {
+            RotateToLandscapeScreen()
+        } else if (gameStatus == GameStatus.PLAYING && !isCalibrated) {
             CalibrationScreen(
                 level = currentLevel,
                 levelIndex = currentLevelIndex,
@@ -334,6 +352,47 @@ fun GameScreen(
                 onReset = ::reset,
                 onNextLevel = ::nextLevel,
                 levelResult = levelResult
+            )
+        }
+    }
+}
+
+@Composable
+private fun RotateToLandscapeScreen() {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color(0xFF05030E))
+            .padding(32.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(24.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(width = 96.dp, height = 164.dp)
+                    .border(4.dp, Color(0xFF28F0FF), RoundedCornerShape(18.dp)),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    "↻",
+                    style = MaterialTheme.typography.displayMedium,
+                    color = Color(0xFFFF3CAC),
+                    modifier = Modifier.graphicsLayer(rotationZ = -20f)
+                )
+            }
+            Text(
+                "ROTATE YOUR PHONE",
+                style = MaterialTheme.typography.headlineMedium,
+                fontWeight = FontWeight.Black,
+                color = Color(0xFFF7F4FF)
+            )
+            Text(
+                "Turn your phone sideways to calibrate and start.",
+                style = MaterialTheme.typography.bodyLarge,
+                color = Color(0xFFB8B2D8)
             )
         }
     }
