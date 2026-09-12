@@ -17,6 +17,9 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
+import androidx.core.view.WindowCompat
 import com.danail.tilttogether.ui.theme.TiltTogetherTheme
 
 class MainActivity : ComponentActivity() {
@@ -37,6 +40,19 @@ class MainActivity : ComponentActivity() {
                         window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                     }
                     onDispose { window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }
+                }
+                DisposableEffect(selectedLevel) {
+                    val insetsController = WindowCompat.getInsetsController(window, window.decorView)
+                    if (selectedLevel != null) {
+                        insetsController.systemBarsBehavior =
+                            WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                        insetsController.hide(WindowInsetsCompat.Type.systemBars())
+                    } else {
+                        insetsController.show(WindowInsetsCompat.Type.systemBars())
+                    }
+                    onDispose {
+                        insetsController.show(WindowInsetsCompat.Type.systemBars())
+                    }
                 }
                 Scaffold(
                     modifier = Modifier.fillMaxSize(),
