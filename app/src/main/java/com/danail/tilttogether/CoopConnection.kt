@@ -22,7 +22,8 @@ data class CoopLobbyState(
     val roomCode: String = "",
     val hostReady: Boolean = false,
     val guestReady: Boolean = false,
-    val message: String = ""
+    val message: String = "",
+    val round: CoopRoundState? = null
 )
 
 fun validLobbyAddress(address: String): Boolean {
@@ -40,11 +41,20 @@ class CoopConnection : Closeable {
     private val workers = Executors.newCachedThreadPool { runnable ->
         Thread(runnable, "coop-lobby").apply { isDaemon = true }
     }
-    private var session: Session? = null
+    private val outgoing = Executors.newSingleThreadExecutor { runnable ->
+        Thread(runnable, "coop-controls").apply { isDaemon = true }
+    }
+    @Volatile private var session: Session? = null
 
     private class Session {
         @Volatile var closed = false
         @Volatile var peer: Wire? = null
+        var engine: CoopRoundEngine? = null
+        var tokenCounter = 0
+        var hostInput = 0f
+        var guestInput = 0f
+        var hostInputAt = 0L
+        var guestInputAt = 0L
         private val resources = mutableSetOf<Closeable>()
         @Synchronized fun track(resource: Closeable) {
             if (closed) { resource.close(); throw IOException("Lobby closed") }
@@ -67,7 +77,7 @@ class CoopConnection : Closeable {
         }
         fun read(): String {
             val frame = StringBuilder()
-            while (frame.length < 128) {
+            while (frame.length < 512) {
                 val byte = input.read()
                 if (byte == -1) throw IOException("Peer disconnected")
                 if (byte == 10) return frame.toString()
@@ -103,15 +113,18 @@ class CoopConnection : Closeable {
                     val socket = server.accept()
                     active.track(socket)
                     // Limit to one guest, including an in-progress handshake.
-                    if (active.peer != null) {
+                    val wire = Wire(socket)
+                    val accepted = synchronized(this) {
+                        if (active.closed || session !== active || active.peer != null) false
+                        else { active.peer = wire; true }
+                    }
+                    if (!accepted) {
                         socket.close()
                         active.forget(socket)
                         continue
                     }
                     socket.soTimeout = 8_000
                     socket.tcpNoDelay = true
-                    val wire = Wire(socket)
-                    active.peer = wire
                     workers.execute { hostPeer(active, wire, code) }
                 }
             } catch (_: Exception) {
@@ -125,20 +138,29 @@ class CoopConnection : Closeable {
     private fun hostPeer(active: Session, wire: Wire, code: String) {
         var admitted = false
         try {
-            if (wire.read() != "TILT_LOBBY 1 $code") {
+            if (wire.read() != "TILT_LOBBY 3 $code") {
                 wire.send("ERROR CODE_OR_VERSION")
                 return
             }
-            wire.send("WELCOME 1")
+            wire.send("WELCOME 3")
             admitted = true
             publish(active) { it.copy(status = CoopStatus.CONNECTED, hostReady = false,
                 guestReady = false, message = "Second player connected.") }
             sendState(active, wire)
             workers.execute {
                 try {
+                    var previous = System.nanoTime()
+                    var heartbeat = previous
                     while (!active.closed && active.peer === wire) {
-                        Thread.sleep(2_000)
-                        if (active.peer === wire && !active.closed) wire.send("PING")
+                        Thread.sleep(33)
+                        val now = System.nanoTime()
+                        advanceRound(active, (now - previous) / 1_000_000_000f, now)
+                        previous = now
+                        sendRound(active, wire)
+                        if (now - heartbeat >= 2_000_000_000L) {
+                            wire.send("PING")
+                            heartbeat = now
+                        }
                     }
                 } catch (_: Exception) { runCatching { wire.socket.close() } }
             }
@@ -146,10 +168,10 @@ class CoopConnection : Closeable {
                 when (val frame = wire.read()) {
                     "PONG" -> Unit
                     "READY 0", "READY 1" -> {
-                        publish(active) { it.copy(guestReady = frame == "READY 1") }
+                        publish(active) { if (it.round == null) it.copy(guestReady = frame == "READY 1") else it }
                         sendState(active, wire)
                     }
-                    else -> throw IOException("Invalid guest message")
+                    else -> receiveControl(active, frame)
                 }
             }
         } catch (_: Exception) {
@@ -157,10 +179,13 @@ class CoopConnection : Closeable {
         } finally {
             runCatching { wire.socket.close() }
             active.forget(wire.socket)
-            publish(active) { it.copy(status = CoopStatus.WAITING, hostReady = false,
-                guestReady = false, message = if (admitted) "Player left or connection was lost. Waiting for a player."
-                else "Join attempt rejected. Check that both phones use the same room code and app version.") }
-            active.peer = null
+            synchronized(this) {
+                active.engine = null
+                active.peer = null
+                publish(active) { it.copy(status = CoopStatus.WAITING, hostReady = false, round = null,
+                    guestReady = false, message = if (admitted) "Player left or connection was lost. Waiting for a player."
+                    else "Join attempt rejected. Check that both phones use the same room code and app version.") }
+            }
         }
     }
 
@@ -180,16 +205,22 @@ class CoopConnection : Closeable {
                 socket.tcpNoDelay = true
                 val wire = Wire(socket)
                 active.peer = wire
-                wire.send("TILT_LOBBY 1 $code")
+                wire.send("TILT_LOBBY 3 $code")
                 val response = wire.read()
-                if (response != "WELCOME 1") {
+                if (response != "WELCOME 3") {
                     failure = "Room code or app version does not match. Check the host's details."
                     throw IOException("Handshake rejected")
                 }
                 while (!active.closed) {
                     when (val frame = wire.read()) {
                         "PING" -> wire.send("PONG")
+                        "LOBBY" -> publish(active) { it.copy(round = null, hostReady = false, guestReady = false) }
                         else -> {
+                            if (frame.startsWith("ROUND ")) {
+                                val round = CoopRoundState.parse(frame)
+                                publish(active) { it.copy(round = round) }
+                                continue
+                            }
                             val fields = frame.split(' ')
                             if (fields.size != 3 || fields[0] != "STATE" ||
                                 fields[1] !in listOf("0", "1") || fields[2] !in listOf("0", "1")) {
@@ -204,7 +235,7 @@ class CoopConnection : Closeable {
                 }
             } catch (_: Exception) {
                 publish(active) { it.copy(status = if (connected) CoopStatus.DISCONNECTED else CoopStatus.ERROR,
-                    hostReady = false, guestReady = false,
+                    hostReady = false, guestReady = false, round = null,
                     message = if (connected) "Host left or connection was lost. Rejoin when the host is available." else failure) }
             } finally { active.close() }
         }
@@ -212,11 +243,11 @@ class CoopConnection : Closeable {
 
     @Synchronized fun setReady(ready: Boolean) {
         val active = session ?: return
-        if (mutableState.value.status != CoopStatus.CONNECTED) return
+        if (mutableState.value.status != CoopStatus.CONNECTED || mutableState.value.round != null) return
         val wire = active.peer ?: return
         val host = mutableState.value.role == CoopRole.HOST
         if (host) mutableState.value = mutableState.value.copy(hostReady = ready)
-        workers.execute {
+        outgoing.execute {
             try {
                 if (host) sendState(active, wire) else wire.send("READY ${if (ready) 1 else 0}")
             } catch (_: Exception) { runCatching { wire.socket.close() } }
@@ -230,11 +261,110 @@ class CoopConnection : Closeable {
         }
     }
 
+    @Synchronized fun startGame() {
+        val s = state.value
+        val active = session ?: return
+        if (s.role != CoopRole.HOST || s.status != CoopStatus.CONNECTED || !s.hostReady || !s.guestReady || s.round != null) return
+        active.tokenCounter++
+        active.engine = CoopRoundEngine(active.tokenCounter)
+        active.hostInputAt = 0L
+        active.guestInputAt = 0L
+        publishRound(active)
+    }
+
+    @Synchronized private fun publishRound(active: Session) {
+        active.engine?.let { engine ->
+            active.tokenCounter = maxOf(active.tokenCounter, engine.state.token)
+            publish(active) { it.copy(round = engine.state) }
+        }
+    }
+
+    // Snapshots and lobby transitions share the wire lock, preserving their order.
+    private fun sendRound(active: Session, wire: Wire) = synchronized(wire) {
+        if (session === active && !active.closed && active.peer === wire) {
+            state.value.round?.let { wire.send(it.frame()) }
+        }
+    }
+
+    @Synchronized private fun advanceRound(active: Session, dt: Float, now: Long) {
+        if (session !== active || active.closed) return
+        val engine = active.engine ?: return
+        if (engine.state.phase in listOf(CoopPhase.PLAYING, CoopPhase.COUNTDOWN) &&
+            (now - active.hostInputAt > 1_000_000_000L || now - active.guestInputAt > 1_000_000_000L)) {
+            engine.suspendRound()
+        } else engine.tick(dt, active.hostInput, active.guestInput)
+        publishRound(active)
+    }
+
+    @Synchronized private fun receiveControl(active: Session, frame: String) {
+        val p = frame.split(' ')
+        require(p.size in 2..3)
+        val token = p[1].toInt()
+        require(p[0] in listOf("CAL", "SUSPEND", "INPUT"))
+        val value = if (p[0] == "INPUT") {
+            require(p.size == 3)
+            p[2].toFloat().also { require(it.isFinite() && it in -1.35f..1.35f) }
+        } else { require(p.size == 2); 0f }
+        if (session !== active || active.closed) return
+        val engine = active.engine ?: return
+        if (token != engine.state.token) return
+        when (p[0]) {
+            "CAL" -> { active.guestInputAt = System.nanoTime(); engine.calibrate(false, token) }
+            "SUSPEND" -> engine.suspendRound()
+            "INPUT" -> { active.guestInput = value; active.guestInputAt = System.nanoTime() }
+        }
+        publishRound(active)
+    }
+
+    fun calibrated(token: Int) = control("CAL", token)
+    fun suspendRound(token: Int) = control("SUSPEND", token)
+    fun input(token: Int, value: Float) {
+        if (value.isFinite()) control("INPUT", token, value.coerceIn(-1.35f, 1.35f))
+    }
+
+    @Synchronized private fun control(command: String, token: Int, value: Float = 0f) {
+        val active = session ?: return
+        if (state.value.status != CoopStatus.CONNECTED || state.value.round?.token != token) return
+        if (state.value.role == CoopRole.HOST) {
+            val engine = active.engine ?: return
+            when (command) {
+                "CAL" -> { active.hostInputAt = System.nanoTime(); engine.calibrate(true, token) }
+                "SUSPEND" -> engine.suspendRound()
+                "INPUT" -> { active.hostInput = value; active.hostInputAt = System.nanoTime() }
+            }
+            publishRound(active)
+        } else {
+            val wire = active.peer ?: return
+            outgoing.execute {
+                try { wire.send("$command $token" + if (command == "INPUT") " $value" else "") }
+                catch (_: Exception) { runCatching { wire.socket.close() } }
+            }
+        }
+    }
+
+    fun returnToRoom() {
+        val active = synchronized(this) { session } ?: return
+        val wire = active.peer ?: return
+        workers.execute {
+            try {
+                synchronized(wire) {
+                    synchronized(this) {
+                        if (session !== active || state.value.role != CoopRole.HOST) return@execute
+                        active.engine = null
+                        publish(active) { it.copy(round = null, hostReady = false, guestReady = false) }
+                    }
+                    wire.send("LOBBY")
+                    sendState(active, wire)
+                }
+            } catch (_: Exception) { runCatching { wire.socket.close() } }
+        }
+    }
+
     @Synchronized fun leave() {
         session?.close()
         session = null
         mutableState.value = CoopLobbyState()
     }
 
-    override fun close() { leave(); workers.shutdownNow() }
+    override fun close() { leave(); workers.shutdownNow(); outgoing.shutdownNow() }
 }

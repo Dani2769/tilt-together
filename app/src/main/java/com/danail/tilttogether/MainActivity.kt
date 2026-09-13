@@ -67,6 +67,12 @@ class MainActivity : ComponentActivity() {
                         CoopLobbyScreen(
                             role = coopRole!!,
                             connection = coopLobby.connection,
+                            sensitivity = settings.sensitivity,
+                            onSensitivityChange = { sensitivity ->
+                                val updated = settings.copy(sensitivity = sensitivity)
+                                settings = updated
+                                repository.saveSettings(updated)
+                            },
                             onBack = { coopRole = null },
                             modifier = Modifier.padding(innerPadding)
                         )

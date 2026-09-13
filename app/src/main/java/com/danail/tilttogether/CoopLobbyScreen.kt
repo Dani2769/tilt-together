@@ -49,10 +49,18 @@ fun CoopLobbyScreen(
     role: CoopRole,
     connection: CoopConnection,
     onBack: () -> Unit,
+    sensitivity: Sensitivity = Sensitivity.MEDIUM,
+    onSensitivityChange: (Sensitivity) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
     val lobby by connection.state.collectAsState()
+    val round = lobby.round
+    if (round != null && lobby.status == CoopStatus.CONNECTED) {
+        CoopGameScreen(connection, role, round, sensitivity, onSensitivityChange,
+            onLeave = { connection.leave(); onBack() })
+        return
+    }
     var hostAddress by rememberSaveable { mutableStateOf("") }
     var port by rememberSaveable { mutableStateOf("") }
     var code by rememberSaveable { mutableStateOf("") }
@@ -97,6 +105,7 @@ fun CoopLobbyScreen(
         Text(if (role == CoopRole.HOST) "HOST GAME" else "JOIN GAME",
             style = MaterialTheme.typography.headlineMedium, color = Color(0xFF28F0FF), fontWeight = FontWeight.Black)
         Text("Connect both phones to the same Wi-Fi network.", color = Color(0xFFF7F4FF))
+        CoopSensitivitySelector(sensitivity, onChange = onSensitivityChange)
 
         if (!busy) {
             if (role == CoopRole.HOST) {
@@ -143,6 +152,9 @@ fun CoopLobbyScreen(
                             Text(if (ready) "NOT READY" else "READY")
                         }
                         if (lobby.hostReady && lobby.guestReady) Text("Both players are ready!", color = Color(0xFF43FF9C))
+                        if (role == CoopRole.HOST) Button(onClick = connection::startGame,
+                            enabled = lobby.hostReady && lobby.guestReady, modifier = Modifier.fillMaxWidth()) { Text("START GAME") }
+                        else Text("The host starts the round when both players are ready.", color = Color(0xFFB8B2D8))
                     }
                 }
             }
@@ -150,7 +162,7 @@ fun CoopLobbyScreen(
                 Text(if (role == CoopRole.HOST) "CLOSE ROOM" else "DISCONNECT")
             }
         }
-        Text("Connection lobby preview. Shared ball control is the next milestone; solo levels are playable now.", color = Color(0xFFFFE45E))
+        Text("Neon Relay: collect two keys, save a checkpoint and dodge moving patrols and hazards. Host steers left/right; guest steers up/down. Calibrate in landscape to begin.", color = Color(0xFFFFE45E))
         Text("Can't connect? Check Wi-Fi and the host's details. Guest/public Wi-Fi may block connections between phones.",
             style = MaterialTheme.typography.bodySmall, color = Color(0xFFB8B2D8))
     }
