@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -33,12 +34,15 @@ fun LobbyScreen(
     progress: GameProgress,
     onPlayLevel: (Int) -> Unit,
     onOpenSettings: () -> Unit,
+    onHostGame: () -> Unit,
+    onJoinGame: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     BoxWithConstraints(
         modifier
             .fillMaxSize()
             .background(Brush.verticalGradient(listOf(Color(0xFF09051B), Color(0xFF160A35), Color(0xFF05030E))))
+            .safeDrawingPadding()
             .padding(20.dp)
     ) {
         val landscape = maxWidth > maxHeight
@@ -53,9 +57,14 @@ fun LobbyScreen(
             Button(
                 onClick = { onPlayLevel(progress.lastPlayedLevelIndex.coerceAtMost(progress.unlockedLevelIndex)) },
                 colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFFF3CAC), contentColor = Color(0xFF070516))
-            ) { Text("CONTINUE", fontWeight = FontWeight.Black) }
+            ) { Text("CONTINUE SOLO", fontWeight = FontWeight.Black) }
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Button(onClick = onHostGame) { Text("HOST GAME") }
+                Button(onClick = onJoinGame) { Text("JOIN GAME") }
+            }
             TextButton(onClick = onOpenSettings) { Text("⚙ SETTINGS", color = Color(0xFFB8B2D8)) }
             Spacer(Modifier.height(16.dp))
+            Text("SOLO LEVELS", color = Color(0xFF28F0FF), fontWeight = FontWeight.Bold)
             if (landscape) {
                 Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     GAME_LEVELS.withIndex().chunked(3).forEach { rowLevels ->

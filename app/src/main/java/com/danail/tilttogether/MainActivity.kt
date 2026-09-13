@@ -20,9 +20,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.core.view.WindowCompat
+import androidx.lifecycle.ViewModelProvider
 import com.danail.tilttogether.ui.theme.TiltTogetherTheme
 
 class MainActivity : ComponentActivity() {
+    private val coopLobby by lazy { ViewModelProvider(this)[CoopLobbyViewModel::class.java] }
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
@@ -34,6 +36,7 @@ class MainActivity : ComponentActivity() {
                 var dismissedTutorials by remember { mutableStateOf(repository.loadDismissedTutorials()) }
                 var selectedLevel by rememberSaveable { mutableStateOf<Int?>(null) }
                 var settingsOpen by rememberSaveable { mutableStateOf(false) }
+                var coopRole by rememberSaveable { mutableStateOf<CoopRole?>(null) }
                 DisposableEffect(settings.keepScreenAwake, selectedLevel) {
                     if (settings.keepScreenAwake && selectedLevel != null) {
                         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -60,7 +63,14 @@ class MainActivity : ComponentActivity() {
                     containerColor = Color(0xFF05030E),
                     contentWindowInsets = WindowInsets(0)
                 ) { innerPadding ->
-                    if (settingsOpen) {
+                    if (coopRole != null) {
+                        CoopLobbyScreen(
+                            role = coopRole!!,
+                            connection = coopLobby.connection,
+                            onBack = { coopRole = null },
+                            modifier = Modifier.padding(innerPadding)
+                        )
+                    } else if (settingsOpen) {
                         SettingsScreen(
                             settings = settings,
                             onSettingsChange = { updated ->
@@ -88,6 +98,8 @@ class MainActivity : ComponentActivity() {
                                 selectedLevel = levelIndex
                             },
                             onOpenSettings = { settingsOpen = true },
+                            onHostGame = { coopRole = CoopRole.HOST },
+                            onJoinGame = { coopRole = CoopRole.GUEST },
                             modifier = Modifier.padding(innerPadding)
                         )
                     } else {
