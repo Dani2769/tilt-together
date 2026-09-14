@@ -41,7 +41,6 @@ fun CoopGameScreen(connection: CoopConnection, role: CoopRole, round: CoopRoundS
     val owner = view.findViewTreeLifecycleOwner()
     // Load short effects while players are setting up, before gameplay events occur.
     val audio = remember { GameAudioController(activity.applicationContext) }
-    val music = remember { GameMusicController(activity.applicationContext) }
     var lastFeedbackId by rememberSaveable { mutableIntStateOf(round.events.lastOrNull()?.id ?: 0) }
     var foreground by remember(owner) { mutableStateOf(owner?.lifecycle?.currentState?.isAtLeast(Lifecycle.State.RESUMED) == true) }
     val currentRound by rememberUpdatedState(round)
@@ -57,12 +56,8 @@ fun CoopGameScreen(connection: CoopConnection, role: CoopRole, round: CoopRoundS
     var calibrationMessage by remember(round.token, rotation) { mutableStateOf("Hold the phone comfortably and keep it still.") }
     var awaitingCalibrationReset by remember(round.token) { mutableStateOf(false) }
 
-    DisposableEffect(audio, music) {
-        onDispose { audio.release(); music.release() }
-    }
-    LaunchedEffect(playerSettings.musicEnabled, playerSettings.musicVolume, foreground, round.phase) {
-        music.update(playerSettings.musicEnabled, playerSettings.musicVolume,
-            paused = !foreground || round.phase != CoopPhase.PLAYING)
+    DisposableEffect(audio) {
+        onDispose { audio.release() }
     }
     LaunchedEffect(round.events, round.token, foreground) {
         val fresh = unseenCoopEvents(round.events, lastFeedbackId, round.token)

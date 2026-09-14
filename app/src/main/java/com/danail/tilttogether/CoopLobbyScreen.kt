@@ -53,11 +53,15 @@ fun CoopLobbyScreen(
     onSensitivityChange: (Sensitivity) -> Unit,
     playerSettings: PlayerSettings,
     onPlayerSettingsChange: (PlayerSettings) -> Unit,
+    onMusicSceneChange: (SoloMusicScene?) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
     val lobby by connection.state.collectAsState()
     val round = lobby.round
+    // Use the activity-retained players, also during shared pause/calibration.
+    // SideEffect applies current volume settings without restarting either track.
+    SideEffect { onMusicSceneChange(coopMusicScene(round?.phase)) }
     if (round != null && lobby.status == CoopStatus.CONNECTED) {
         key(round.roundId) {
         CoopGameScreen(connection, role, round, sensitivity, onSensitivityChange,

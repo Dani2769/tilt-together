@@ -43,8 +43,8 @@ class MainActivity : ComponentActivity() {
                 var settingsOpen by rememberSaveable { mutableStateOf(false) }
                 var coopRole by rememberSaveable { mutableStateOf<CoopRole?>(null) }
                 SideEffect {
-                    if (coopRole != null) soloMusic.select(null, settings.musicEnabled, settings.musicVolume)
-                    else if (selectedLevel == null) soloMusic.select(SoloMusicScene.MENU, settings.musicEnabled, settings.musicVolume)
+                    if (coopRole == null && selectedLevel == null)
+                        soloMusic.select(SoloMusicScene.MENU, settings.musicEnabled, settings.musicVolume)
                 }
                 DisposableEffect(settings.keepScreenAwake, selectedLevel) {
                     if (settings.keepScreenAwake && selectedLevel != null) {
@@ -78,6 +78,7 @@ class MainActivity : ComponentActivity() {
                             connection = coopLobby.connection,
                             sensitivity = settings.sensitivity,
                             playerSettings = settings,
+                            onMusicSceneChange = { scene -> soloMusic.select(scene, settings.musicEnabled, settings.musicVolume) },
                             onPlayerSettingsChange = { updated ->
                                 settings = updated
                                 repository.saveSettings(updated)

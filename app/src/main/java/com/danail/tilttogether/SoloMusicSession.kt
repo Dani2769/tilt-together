@@ -2,6 +2,13 @@ package com.danail.tilttogether
 
 enum class SoloMusicScene { MENU, GAME }
 
+/** Shared music scenes for co-op; keep countdown beats clear of background music. */
+internal fun coopMusicScene(phase: CoopPhase?): SoloMusicScene? = when (phase) {
+    CoopPhase.PLAYING -> SoloMusicScene.GAME
+    CoopPhase.COUNTDOWN -> null
+    else -> SoloMusicScene.MENU
+}
+
 interface MusicTrack {
     fun update(enabled: Boolean, volume: Float, paused: Boolean)
     fun release()
