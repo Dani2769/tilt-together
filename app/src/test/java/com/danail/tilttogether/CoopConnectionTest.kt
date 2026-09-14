@@ -7,6 +7,102 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class CoopConnectionTest {
+    @Test fun startupInputDelayKeepsCalibrationAndCountdownWaitsForBothPhones() {
+        CoopConnection().use { host -> CoopConnection().use { guest ->
+            host.host("127.0.0.1"); connect(host, guest)
+            host.setReady(true); guest.setReady(true)
+            awaitState(host) { it.hostReady && it.guestReady }; host.startGame()
+            val token = awaitState(guest) { it.round != null }.round!!.token
+            host.calibrated(token); guest.calibrated(token)
+            awaitState(guest) { it.round?.phase == CoopPhase.COUNTDOWN }
+            // Simulate guest UI startup taking longer than the old one-second limit.
+            repeat(40) { host.input(token, 0f); Thread.sleep(33) }
+            val waiting = host.state.value.round!!
+            assertEquals(token, waiting.token)
+            assertTrue(waiting.hostCalibrated && waiting.guestCalibrated)
+            assertEquals(CoopPhase.COUNTDOWN, waiting.phase)
+            assertEquals(0f, waiting.elapsed, 0f)
+            assertTrue(waiting.countdown > 2.5f)
+            repeat(110) { host.input(token, 0f); guest.input(token, 0f); Thread.sleep(33) }
+            awaitState(guest) { it.round?.phase == CoopPhase.PLAYING }
+            // A short gap after GO freezes gameplay too; it must not move on stale input.
+            repeat(40) { host.input(token, 0f); Thread.sleep(33) }
+            val stalled = host.state.value.round!!
+            assertEquals(token, stalled.token)
+            assertEquals(CoopPhase.PLAYING, stalled.phase)
+            repeat(10) { host.input(token, 0f); Thread.sleep(33) }
+            assertEquals(stalled.remaining, host.state.value.round!!.remaining, 0f)
+            // A sustained gap still pauses, and the guest receives the same reason.
+            val deadline = System.nanoTime() + 5_000_000_000L
+            while (host.state.value.round!!.token == token && System.nanoTime() < deadline) {
+                host.input(token, 0f); Thread.sleep(33)
+            }
+            val paused = awaitState(guest) { it.round!!.token != token }.round!!
+            assertEquals(CoopPauseReason.GUEST_INPUT, paused.pauseReason)
+            assertFalse(paused.hostCalibrated || paused.guestCalibrated)
+        } }
+    }
+
+    @Test fun hostSelectionClearsReadyAndGuestReceivesSelectedMap() {
+        CoopConnection().use { host -> CoopConnection().use { guest ->
+            host.host("127.0.0.1"); connect(host, guest)
+            host.setReady(true); guest.setReady(true)
+            awaitState(host) { it.hostReady && it.guestReady }
+            guest.selectLevel(2)
+            assertEquals(0, guest.state.value.selectedLevelIndex)
+            host.selectLevel(2)
+            val selected = awaitState(guest) { it.selectedLevelIndex == 2 }
+            assertFalse(selected.hostReady); assertFalse(selected.guestReady)
+            host.startGame()
+            assertNull(host.state.value.round)
+            host.setReady(true); guest.setReady(true)
+            awaitState(host) { it.hostReady && it.guestReady }; host.startGame()
+            val round = awaitState(guest) { it.round != null }.round!!
+            assertEquals(2, round.levelIndex)
+            assertEquals(100f, round.remaining, 0f)
+            host.selectLevel(0); guest.nextGame(); host.nextGame(); host.retryGame()
+            assertEquals(round.roundId, host.state.value.round!!.roundId)
+            assertEquals(2, host.state.value.selectedLevelIndex)
+        } }
+    }
+
+    @Test fun warmupWinAndRetrySynchronizeFreshRound() {
+        CoopConnection().use { host -> CoopConnection().use { guest ->
+            host.host("127.0.0.1"); connect(host, guest)
+            host.setReady(true); guest.setReady(true)
+            awaitState(host) { it.hostReady && it.guestReady }; host.startGame()
+            val token = awaitState(guest) { it.round != null }.round!!.token
+            host.calibrated(token); guest.calibrated(token)
+            val targets = listOf(BallPosition(0.1f, 0.75f), BallPosition(0.5f, 0.75f),
+                BallPosition(0.5f, 0.23f), BallPosition(0.9f, 0.23f), BallPosition(0.9f, 0.5f))
+            var target = 0
+            val deadline = System.nanoTime() + 30_000_000_000L
+            while (host.state.value.round!!.phase != CoopPhase.WON && System.nanoTime() < deadline) {
+                val r = host.state.value.round!!
+                val aim = targets[target]
+                val dx = aim.x - r.ball.x; val dy = aim.y - r.ball.y
+                if (kotlin.math.abs(dx) < 0.005f && kotlin.math.abs(dy) < 0.005f && target < targets.lastIndex) target++
+                host.input(token, (dx * 100).coerceIn(-1f, 1f))
+                guest.input(token, (dy * 100).coerceIn(-1f, 1f))
+                Thread.sleep(20)
+            }
+            val won = awaitState(guest) { it.round!!.phase == CoopPhase.WON }.round!!
+            guest.retryGame()
+            assertEquals(won.roundId, guest.state.value.round!!.roundId)
+            host.retryGame()
+            val retry = awaitState(guest) { it.round!!.roundId != won.roundId }.round!!
+            assertEquals(0, retry.levelIndex)
+            assertEquals(CoopPhase.CALIBRATING, retry.phase)
+            assertEquals(COOP_LEVELS[0].start, retry.ball)
+            assertEquals(90f, retry.remaining, 0f)
+            assertEquals(0, retry.hits)
+            assertTrue(retry.events.isEmpty())
+            assertFalse(retry.hostCalibrated); assertFalse(retry.guestCalibrated)
+            host.calibrated(token); guest.input(token, 1f)
+            assertFalse(host.state.value.round!!.hostCalibrated)
+        } }
+    }
+
     @Test fun sharedRoundStartsCalibratesMovesPausesAndReturnsToRoom() {
         CoopConnection().use { host -> CoopConnection().use { guest ->
             host.host("127.0.0.1")
@@ -27,6 +123,10 @@ class CoopConnectionTest {
                 host.input(token, 0f); guest.input(token, 0f); Thread.sleep(33)
             }
             awaitState(guest) { it.round?.phase == CoopPhase.PLAYING }
+            val feedback = guest.state.value.round!!.events
+            assertEquals(3, feedback.count { it.sound == GameSound.COUNTDOWN })
+            assertEquals(1, feedback.count { it.sound == GameSound.GO })
+            assertEquals(feedback.size, feedback.map { it.id }.toSet().size)
             repeat(10) {
                 host.input(token, 0.8f); guest.input(token, 0.8f); Thread.sleep(33)
             }
@@ -177,7 +277,7 @@ class CoopConnectionTest {
             host.host("127.0.0.1")
             val room = awaitState(host) { it.status == CoopStatus.WAITING }
             Socket(InetAddress.getLoopbackAddress(), room.port).use { socket ->
-                socket.getOutputStream().write(("X".repeat(513) + "\n").toByteArray())
+                socket.getOutputStream().write(("X".repeat(2049) + "\n").toByteArray())
                 socket.getOutputStream().flush()
                 awaitState(host) { it.message.contains("rejected") }
             }

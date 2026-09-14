@@ -3,6 +3,7 @@ package com.danail.tilttogether
 import android.app.Activity
 import android.content.res.Configuration
 import android.view.WindowManager
+import android.view.HapticFeedbackConstants
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
@@ -10,6 +11,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -28,12 +30,20 @@ import kotlin.math.ceil
 
 @Composable
 fun CoopGameScreen(connection: CoopConnection, role: CoopRole, round: CoopRoundState,
-                   sensitivity: Sensitivity, onSensitivityChange: (Sensitivity) -> Unit, onLeave: () -> Unit) {
+                   sensitivity: Sensitivity, onSensitivityChange: (Sensitivity) -> Unit,
+                   playerSettings: PlayerSettings, onPlayerSettingsChange: (PlayerSettings) -> Unit,
+                   onLeave: () -> Unit) {
+    val level = COOP_LEVELS[round.levelIndex]
     val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
     val rotation = LocalContext.current.display?.rotation ?: 0
     val activity = LocalContext.current as Activity
-    val owner = LocalView.current.findViewTreeLifecycleOwner()
-    var foreground by remember { mutableStateOf(owner?.lifecycle?.currentState?.isAtLeast(Lifecycle.State.RESUMED) == true) }
+    val view = LocalView.current
+    val owner = view.findViewTreeLifecycleOwner()
+    // Load short effects while players are setting up, before gameplay events occur.
+    val audio = remember { GameAudioController(activity.applicationContext) }
+    val music = remember { GameMusicController(activity.applicationContext) }
+    var lastFeedbackId by rememberSaveable { mutableIntStateOf(round.events.lastOrNull()?.id ?: 0) }
+    var foreground by remember(owner) { mutableStateOf(owner?.lifecycle?.currentState?.isAtLeast(Lifecycle.State.RESUMED) == true) }
     val currentRound by rememberUpdatedState(round)
     var leaveDialog by remember { mutableStateOf(false) }
     var sensorAvailable by remember { mutableStateOf(false) }
@@ -46,6 +56,25 @@ fun CoopGameScreen(connection: CoopConnection, role: CoopRole, round: CoopRoundS
     var verticalActive by remember(round.token, rotation) { mutableStateOf(false) }
     var calibrationMessage by remember(round.token, rotation) { mutableStateOf("Hold the phone comfortably and keep it still.") }
     var awaitingCalibrationReset by remember(round.token) { mutableStateOf(false) }
+
+    DisposableEffect(audio, music) {
+        onDispose { audio.release(); music.release() }
+    }
+    LaunchedEffect(playerSettings.musicEnabled, playerSettings.musicVolume, foreground, round.phase) {
+        music.update(playerSettings.musicEnabled, playerSettings.musicVolume,
+            paused = !foreground || round.phase != CoopPhase.PLAYING)
+    }
+    LaunchedEffect(round.events, round.token, foreground) {
+        val fresh = unseenCoopEvents(round.events, lastFeedbackId, round.token)
+        lastFeedbackId = maxOf(lastFeedbackId, round.events.lastOrNull()?.id ?: 0)
+        if (foreground) {
+            if (playerSettings.soundEnabled) fresh.forEach { audio.play(it.sound, playerSettings.soundVolume) }
+            if (playerSettings.vibrationEnabled && fresh.isNotEmpty()) {
+                val strong = fresh.any { it.sound in listOf(GameSound.DAMAGE, GameSound.GAME_OVER, GameSound.COMPLETE) }
+                view.performHapticFeedback(if (strong) HapticFeedbackConstants.LONG_PRESS else HapticFeedbackConstants.CLOCK_TICK)
+            }
+        }
+    }
 
     fun changeSensitivity(selected: Sensitivity) {
         if (selected == sensitivity || awaitingCalibrationReset) return
@@ -64,11 +93,13 @@ fun CoopGameScreen(connection: CoopConnection, role: CoopRole, round: CoopRoundS
             if (event == Lifecycle.Event.ON_RESUME) foreground = true
             if (event == Lifecycle.Event.ON_PAUSE) {
                 foreground = false
-                connection.suspendRound(currentRound.token)
+                connection.suspendRound(currentRound.token, CoopPauseReason.BACKGROUND)
             }
         }
         owner?.lifecycle?.addObserver(observer)
-        onDispose { owner?.lifecycle?.removeObserver(observer); connection.suspendRound(currentRound.token) }
+        // Replacing an observer is not a background event. Actual ON_PAUSE above
+        // and the control watchdog still protect a player who leaves the app.
+        onDispose { owner?.lifecycle?.removeObserver(observer) }
     }
     DisposableEffect(activity) {
         val bars = WindowCompat.getInsetsController(activity.window, activity.window.decorView)
@@ -83,7 +114,8 @@ fun CoopGameScreen(connection: CoopConnection, role: CoopRole, round: CoopRoundS
     LaunchedEffect(rotation, landscape) {
         // A new screen or coordinate frame must never reuse an old neutral angle.
         val wasCalibrated = if (role == CoopRole.HOST) round.hostCalibrated else round.guestCalibrated
-        if (!landscape || wasCalibrated) connection.suspendRound(round.token)
+        if (!landscape || (wasCalibrated && neutral == null))
+            connection.suspendRound(round.token, CoopPauseReason.ORIENTATION)
     }
     LaunchedEffect(round.token, landscape, foreground, neutral) {
         if (landscape && foreground && neutral != null) {
@@ -134,7 +166,7 @@ fun CoopGameScreen(connection: CoopConnection, role: CoopRole, round: CoopRoundS
     Column(Modifier.fillMaxSize().background(Color(0xFF09051B)).safeDrawingPadding().padding(8.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween) {
-            Text("${formatTime(round.seconds)}   Health ${round.health}   Keys ${round.collectedIds.size}/${COOP_LEVEL.collectibles.size}   Hits ${round.hits}", color = Color.White)
+            Text("L${round.levelIndex + 1}  ${formatTime(round.seconds)}   Health ${round.health}   Keys ${round.collectedIds.size}/${level.collectibles.size}   Hits ${round.hits}", color = Color.White)
             TextButton(onClick = askLeave) { Text("Leave") }
         }
         if (!landscape) {
@@ -147,7 +179,7 @@ fun CoopGameScreen(connection: CoopConnection, role: CoopRole, round: CoopRoundS
             // GameBoard has 12dp padding on every side. Keep its inner canvas exactly 2:1.
             val boardWidth = minOf(maxWidth, (maxHeight - 24.dp).coerceAtLeast(1.dp) * COOP_ASPECT + 24.dp)
             val boardHeight = (boardWidth - 24.dp) / COOP_ASPECT + 24.dp
-            GameBoard(COOP_LEVEL, round.ball, obstacles = obstaclesAt(COOP_LEVEL, round.elapsed),
+            GameBoard(level, round.ball, obstacles = obstaclesAt(level, round.elapsed),
                 collectedIds = round.collectedIds, activeCheckpointId = round.activeCheckpointId,
                 animationSeconds = round.elapsed, damageImmune = round.damageCooldown > 0f,
                 wallPenaltyActive = round.slowdownRemaining > 0f,
@@ -160,8 +192,11 @@ fun CoopGameScreen(connection: CoopConnection, role: CoopRole, round: CoopRoundS
                     horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     when (round.phase) {
                         CoopPhase.CALIBRATING -> {
-                            Text(if (round.elapsed > 0f) "Game paused for both players" else "Set up your controls",
+                            Text(if (round.pauseReason != null) "Game paused for both players" else "Set up your controls",
                                 style = MaterialTheme.typography.titleMedium, color = Color.White)
+                            round.pauseReason?.let { Text(it.message, color = Color.Cyan) }
+                            Text("${round.levelIndex + 1}/${COOP_LEVELS.size} • ${level.name} • ${level.difficulty.name}", color = Color.Cyan)
+                            Text(level.description, color = Color.White)
                             Text(if (role == CoopRole.HOST) "You steer LEFT / RIGHT" else "You steer UP / DOWN",
                                 style = MaterialTheme.typography.titleLarge, color = Color.Cyan)
                             CoopSensitivitySelector(sensitivity, enabled = !awaitingCalibrationReset,
@@ -176,7 +211,9 @@ fun CoopGameScreen(connection: CoopConnection, role: CoopRole, round: CoopRoundS
                                 calibrationMessage = "Calibrating… keep still."
                             }, enabled = sensorAvailable && !collecting && foreground && !awaitingCalibrationReset) { Text(if (collecting) "Calibrating…" else "Calibrate") }
                             Text("Both must calibrate. Then a three-second countdown resumes play.", color = Color.White)
-                            Text("NEON RELAY • Collect both yellow keys to unlock the goal. Cyan patrols and red zones cost a heart. The checkpoint saves your respawn spot.", color = Color.White)
+                            CoopAudioSettings(playerSettings, onPlayerSettingsChange,
+                                onPreview = { if (playerSettings.soundEnabled) audio.play(GameSound.KEY, playerSettings.soundVolume) })
+                            if (level.collectibles.isNotEmpty()) Text("Yellow keys unlock the goal. Cyan patrols and red zones cost a heart. Checkpoints save your respawn spot.", color = Color.White)
                             Text("Three rapid wall hits slow the ball for 1.5 seconds; purple means slowed.", color = Color.White)
                         }
                         CoopPhase.COUNTDOWN -> {
@@ -188,8 +225,15 @@ fun CoopGameScreen(connection: CoopConnection, role: CoopRole, round: CoopRoundS
                             Text(if (round.phase == CoopPhase.WON) "Goal reached together!" else if (round.health == 0) "Out of hearts!" else "Time's up!",
                                 style = MaterialTheme.typography.headlineSmall, color = Color.Cyan)
                             Text("${round.hits} hits • ${formatTime(round.seconds)} remaining", color = Color.White)
-                            if (role == CoopRole.HOST) Button(onClick = connection::returnToRoom) { Text("Back to room / Play again") }
-                            else Text("Waiting for the host to return to the room.", color = Color.White)
+                            val lastLevel = round.levelIndex == COOP_LEVELS.lastIndex
+                            if (round.phase == CoopPhase.WON && lastLevel) Text("Final course complete!", color = Color.White)
+                            if (role == CoopRole.HOST) {
+                                if (round.phase == CoopPhase.WON) Button(onClick = connection::nextGame) {
+                                    Text(if (lastLevel) "Play from Level 1" else "Next Level")
+                                }
+                                Button(onClick = connection::retryGame) { Text("Retry") }
+                                TextButton(onClick = connection::returnToRoom) { Text("Back to Room") }
+                            } else Text("Waiting for the host to choose the next round or return to the room.", color = Color.White)
                         }
                         else -> Unit
                     }
@@ -201,11 +245,37 @@ fun CoopGameScreen(connection: CoopConnection, role: CoopRole, round: CoopRoundS
                 when {
                     round.slowdownRemaining > 0f -> " • SLOWED"
                     round.activeCheckpointId != null -> " • Checkpoint saved"
-                    else -> " • Find both keys"
+                    else -> if (level.collectibles.isEmpty()) " • Reach the goal" else " • Find both keys"
                 }, color = Color.Cyan)
             TextButton(onClick = { connection.suspendRound(round.token) },
-                enabled = round.phase in listOf(CoopPhase.PLAYING, CoopPhase.COUNTDOWN)) { Text("Pause / Sensitivity") }
+                enabled = round.phase in listOf(CoopPhase.PLAYING, CoopPhase.COUNTDOWN)) { Text("Pause / Settings") }
         }
+    }
+}
+
+@Composable
+private fun CoopAudioSettings(settings: PlayerSettings, onChange: (PlayerSettings) -> Unit, onPreview: () -> Unit) {
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text("Your audio & vibration", style = MaterialTheme.typography.titleMedium, color = Color.Cyan)
+        Text("These settings apply only to this phone.", color = Color.White)
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            Text("Sound effects", color = Color.White)
+            Switch(settings.soundEnabled, { onChange(settings.copy(soundEnabled = it)) })
+        }
+        Text("SFX volume: ${(settings.soundVolume * 100).toInt()}%", color = Color.White)
+        Slider(settings.soundVolume, { onChange(settings.copy(soundVolume = it)) }, enabled = settings.soundEnabled)
+        TextButton(onClick = onPreview, enabled = settings.soundEnabled) { Text("Preview sound") }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            Text("Background music", color = Color.White)
+            Switch(settings.musicEnabled, { onChange(settings.copy(musicEnabled = it)) })
+        }
+        Text("Music volume: ${(settings.musicVolume * 100).toInt()}%", color = Color.White)
+        Slider(settings.musicVolume, { onChange(settings.copy(musicVolume = it)) }, enabled = settings.musicEnabled)
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            Text("Vibration", color = Color.White)
+            Switch(settings.vibrationEnabled, { onChange(settings.copy(vibrationEnabled = it)) })
+        }
+        Text("Music resumes with the round after both players calibrate.", color = Color.White)
     }
 }
 

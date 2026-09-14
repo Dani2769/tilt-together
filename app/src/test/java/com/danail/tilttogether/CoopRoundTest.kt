@@ -4,9 +4,76 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class CoopRoundTest {
+    @Test fun inputGraceFreezesStaleControlsWithoutPrematurePause() {
+        val now = 10_000_000_000L
+        assertTrue(coopInputsFresh(now, now, now - 200_000_000L))
+        assertFalse(coopInputsFresh(now, now, now - 1_500_000_000L))
+        assertNull(coopInputPauseReason(now, now, now - 1_500_000_000L))
+        assertEquals(CoopPauseReason.HOST_INPUT, coopInputPauseReason(now, now - 3_100_000_000L, now))
+        assertEquals(CoopPauseReason.GUEST_INPUT, coopInputPauseReason(now, now, now - 3_100_000_000L))
+    }
+
+    @Test fun pauseReasonSurvivesWireAndClearsAfterBothCalibrate() {
+        CoopPauseReason.entries.forEach { reason ->
+            val engine = CoopRoundEngine(1)
+            engine.suspendRound(reason)
+            assertEquals(reason, CoopRoundState.parse(engine.state.frame()).pauseReason)
+            engine.calibrate(true, engine.state.token)
+            assertEquals(reason, engine.state.pauseReason)
+            engine.calibrate(false, engine.state.token)
+            assertNull(engine.state.pauseReason)
+            assertEquals(CoopPhase.COUNTDOWN, engine.state.phase)
+        }
+    }
+
+    @Test fun campaignProgressionRetryAndFinalLevelWrap() {
+        COOP_LEVELS.indices.forEach { index ->
+            val won = CoopRoundState(10, phase = CoopPhase.WON, levelIndex = index)
+            assertEquals(index, coopRoundDestination(won, false))
+            assertEquals((index + 1) % 3, coopRoundDestination(won, true))
+            assertEquals(index, coopRoundDestination(won.copy(phase = CoopPhase.LOST), false))
+            assertNull(coopRoundDestination(won.copy(phase = CoopPhase.LOST), true))
+            assertNull(coopRoundDestination(won.copy(phase = CoopPhase.PLAYING), false))
+            val fresh = CoopRoundEngine(20, COOP_LEVELS[index], index).state
+            assertEquals(fresh, CoopRoundState.parse(fresh.frame()))
+            assertEquals(COOP_LEVELS[index].start, fresh.ball)
+            assertEquals(COOP_LEVELS[index].timeLimitSeconds.toFloat(), fresh.remaining, 0f)
+            assertTrue(fresh.collectedIds.isEmpty())
+            assertNull(fresh.activeCheckpointId)
+            assertEquals(MAX_HEALTH, fresh.health)
+            assertEquals(CoopPhase.CALIBRATING, fresh.phase)
+            assertFalse(fresh.hostCalibrated)
+            assertFalse(fresh.guestCalibrated)
+        }
+    }
+
+    @Test fun countdownFeedbackEmitsOncePerBeatAndStart() {
+        val engine = playing()
+        assertEquals(listOf(GameSound.COUNTDOWN, GameSound.COUNTDOWN, GameSound.COUNTDOWN, GameSound.GO),
+            engine.state.events.map { it.sound })
+        val events = engine.state.events
+        repeat(10) { engine.tick(0.02f, 0f, 0f) }
+        assertEquals(events, engine.state.events)
+        assertEquals(engine.state, CoopRoundState.parse(engine.state.frame()))
+        engine.suspendRound()
+        assertTrue(unseenCoopEvents(engine.state.events, 0, engine.state.token).isEmpty())
+        engine.calibrate(true, engine.state.token); engine.calibrate(false, engine.state.token)
+        val fresh = unseenCoopEvents(engine.state.events, events.last().id, engine.state.token)
+        assertEquals(listOf(GameSound.COUNTDOWN), fresh.map { it.sound })
+        assertTrue(unseenCoopEvents(engine.state.events, fresh.last().id, engine.state.token).isEmpty())
+    }
+
+    @Test fun feedbackCursorHandlesBatchedEventsAndMutedConsumption() {
+        val events = listOf(CoopFeedbackEvent(1, 1, GameSound.KEY), CoopFeedbackEvent(2, 1, GameSound.GOAL_UNLOCKED))
+        assertEquals(events, unseenCoopEvents(events, 0, 1))
+        val consumedWhileMuted = events.last().id
+        assertTrue(unseenCoopEvents(events, consumedWhileMuted, 1).isEmpty())
+        assertEquals(listOf(events.last()), unseenCoopEvents(events, 1, 1))
+    }
+
     @Test fun upgradedCourseCanBeCompletedAtDifferentPatrolPhases() {
-        for (wait in listOf(0, 25, 60, 100)) {
-            val engine = playing(COOP_LEVEL)
+        for (level in COOP_LEVELS) for (wait in listOf(0, 25, 60, 100)) {
+            val engine = playing(level)
             repeat(wait) { engine.tick(0.05f, 0f, 0f) }
             fun go(x: Float, y: Float) {
                 repeat(600) {
@@ -22,9 +89,14 @@ class CoopRoundTest {
             go(0.50f, 0.72f); go(0.50f, 0.50f); go(0.50f, 0.23f)
             go(0.80f, 0.23f); go(0.90f, 0.23f); go(0.90f, 0.50f)
             assertEquals(CoopPhase.WON, engine.state.phase)
-            assertEquals(2, engine.state.collectedIds.size)
-            assertEquals("relay-mid", engine.state.activeCheckpointId)
+            assertEquals(level.collectibles.size, engine.state.collectedIds.size)
+            assertEquals(level.checkpoints.firstOrNull()?.id, engine.state.activeCheckpointId)
             assertEquals(MAX_HEALTH, engine.state.health)
+            val sounds = engine.state.events.map { it.sound }
+            assertEquals(level.collectibles.size, sounds.count { it == GameSound.KEY })
+            assertEquals(level.checkpoints.size, sounds.count { it == GameSound.CHECKPOINT })
+            assertEquals(if (level.collectibles.isEmpty()) 0 else 1, sounds.count { it == GameSound.GOAL_UNLOCKED })
+            assertEquals(1, sounds.count { it == GameSound.COMPLETE })
         }
     }
 
@@ -34,6 +106,7 @@ class CoopRoundTest {
         repeat(3) { engine.tick(0.05f, -1f, 0f); engine.tick(0.01f, 0f, 0f) }
         assertEquals(3, engine.state.hits)
         assertTrue(engine.state.slowdownRemaining > 1f)
+        assertEquals(1, engine.state.events.count { it.sound == GameSound.SLOWDOWN })
         assertEquals(MAX_HEALTH, engine.state.health)
         val before = engine.state.ball.x
         engine.tick(0.05f, 1f, 0f)
@@ -76,6 +149,8 @@ class CoopRoundTest {
         repeat(120) { hazard.tick(0.05f, 1f, 0f) }
         assertEquals(0, hazard.state.health)
         assertEquals(CoopPhase.LOST, hazard.state.phase)
+        assertEquals(2, hazard.state.events.count { it.sound == GameSound.DAMAGE })
+        assertEquals(1, hazard.state.events.count { it.sound == GameSound.GAME_OVER })
     }
 
     @Test fun fullMechanicStateSurvivesNetworkEncodingAndRejectsUnknownKeys() {

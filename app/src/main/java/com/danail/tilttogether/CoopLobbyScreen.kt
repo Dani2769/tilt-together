@@ -51,14 +51,19 @@ fun CoopLobbyScreen(
     onBack: () -> Unit,
     sensitivity: Sensitivity = Sensitivity.MEDIUM,
     onSensitivityChange: (Sensitivity) -> Unit,
+    playerSettings: PlayerSettings,
+    onPlayerSettingsChange: (PlayerSettings) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
     val lobby by connection.state.collectAsState()
     val round = lobby.round
     if (round != null && lobby.status == CoopStatus.CONNECTED) {
+        key(round.roundId) {
         CoopGameScreen(connection, role, round, sensitivity, onSensitivityChange,
+            playerSettings, onPlayerSettingsChange,
             onLeave = { connection.leave(); onBack() })
+        }
         return
     }
     var hostAddress by rememberSaveable { mutableStateOf("") }
@@ -142,6 +147,21 @@ fun CoopLobbyScreen(
                         }
                     }
                     Text(lobby.message, color = Color(0xFFB8B2D8))
+                    if (lobby.status in listOf(CoopStatus.WAITING, CoopStatus.CONNECTED)) {
+                        val selected = COOP_LEVELS[lobby.selectedLevelIndex]
+                        Text("LEVEL ${lobby.selectedLevelIndex + 1} OF ${COOP_LEVELS.size} • ${selected.name}", color = Color.Cyan,
+                            style = MaterialTheme.typography.titleLarge)
+                        Text("${selected.difficulty.name} • ${selected.timeLimitSeconds}s", color = Color.White)
+                        Text(selected.description, color = Color.White)
+                        if (role == CoopRole.HOST) {
+                            COOP_LEVELS.forEachIndexed { index, level ->
+                                FilterChip(selected = index == lobby.selectedLevelIndex,
+                                    onClick = { connection.selectLevel(index) },
+                                    label = { Text("${index + 1}. ${level.name}") })
+                            }
+                            Text("Changing the level clears both Ready states.", color = Color(0xFFB8B2D8))
+                        } else Text("The host selects the level. Ready when you agree to this course.", color = Color(0xFFB8B2D8))
+                    }
                     if (lobby.status == CoopStatus.WAITING || lobby.status == CoopStatus.CONNECTED) {
                         Text("Host${if (role == CoopRole.HOST) " (you)" else ""}: ${if (lobby.hostReady) "Ready" else "Not ready"}", color = Color(0xFFF7F4FF))
                         Text("Player 2${if (role == CoopRole.GUEST) " (you)" else ""}: ${if (lobby.status == CoopStatus.WAITING) "Waiting to join" else if (lobby.guestReady) "Ready" else "Not ready"}", color = Color(0xFFF7F4FF))
@@ -162,7 +182,7 @@ fun CoopLobbyScreen(
                 Text(if (role == CoopRole.HOST) "CLOSE ROOM" else "DISCONNECT")
             }
         }
-        Text("Neon Relay: collect two keys, save a checkpoint and dodge moving patrols and hazards. Host steers left/right; guest steers up/down. Calibrate in landscape to begin.", color = Color(0xFFFFE45E))
+        Text("Three co-op courses: Warm-up, Relay and Neon Challenge. Host steers left/right; guest steers up/down. Calibrate in landscape before each round.", color = Color(0xFFFFE45E))
         Text("Can't connect? Check Wi-Fi and the host's details. Guest/public Wi-Fi may block connections between phones.",
             style = MaterialTheme.typography.bodySmall, color = Color(0xFFB8B2D8))
     }

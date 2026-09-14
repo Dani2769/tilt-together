@@ -11,7 +11,7 @@ import java.nio.ByteOrder
 import kotlin.math.PI
 import kotlin.math.sin
 
-enum class GameSound { COLLISION, DAMAGE, KEY, CHECKPOINT, GOAL_UNLOCKED, COMPLETE, GAME_OVER }
+enum class GameSound { COLLISION, DAMAGE, KEY, CHECKPOINT, GOAL_UNLOCKED, COMPLETE, GAME_OVER, COUNTDOWN, GO, SLOWDOWN }
 
 private data class SoundSpec(val frequencies: List<Double>, val durationMs: Int)
 
@@ -99,17 +99,20 @@ class GameAudioController(context: Context) {
             GameSound.CHECKPOINT to SoundSpec(listOf(520.0, 780.0), 160),
             GameSound.GOAL_UNLOCKED to SoundSpec(listOf(550.0, 820.0, 1_100.0), 210),
             GameSound.COMPLETE to SoundSpec(listOf(660.0, 880.0, 1_320.0), 300),
-            GameSound.GAME_OVER to SoundSpec(listOf(360.0, 240.0, 120.0), 360)
+            GameSound.GAME_OVER to SoundSpec(listOf(360.0, 240.0, 120.0), 360),
+            GameSound.COUNTDOWN to SoundSpec(listOf(620.0), 80),
+            GameSound.GO to SoundSpec(listOf(880.0, 1320.0), 150),
+            GameSound.SLOWDOWN to SoundSpec(listOf(440.0, 280.0, 170.0), 200)
         )
     }
 }
 
-class GameMusicController(context: Context) {
-    private val player = MediaPlayer.create(context, R.raw.arcade_euphoria)?.apply {
+class GameMusicController(context: Context, resource: Int = R.raw.arcade_euphoria) : MusicTrack {
+    private val player = MediaPlayer.create(context, resource)?.apply {
         isLooping = true
     }
 
-    fun update(enabled: Boolean, volume: Float, paused: Boolean) {
+    override fun update(enabled: Boolean, volume: Float, paused: Boolean) {
         val safeVolume = volume.coerceIn(0f, 1f)
         player?.setVolume(safeVolume, safeVolume)
         if (enabled && !paused) {
@@ -119,5 +122,5 @@ class GameMusicController(context: Context) {
         }
     }
 
-    fun release() = player?.release()
+    override fun release() { player?.release() }
 }

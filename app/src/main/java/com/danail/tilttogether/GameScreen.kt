@@ -35,6 +35,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -68,6 +69,7 @@ fun GameScreen(
     soundVolume: Float = 0.7f,
     musicEnabled: Boolean = true,
     musicVolume: Float = 0.45f,
+    onMusicSceneChange: (SoloMusicScene) -> Unit = {},
     onSettingsChanged: (PlayerSettings) -> Unit = {},
     dismissedTutorialIds: Set<String> = emptySet(),
     onTutorialDismissed: (String) -> Unit = {},
@@ -113,13 +115,9 @@ fun GameScreen(
     val audioController = remember(context.applicationContext) {
         GameAudioController(context.applicationContext)
     }
-    val musicController = remember(context.applicationContext) {
-        GameMusicController(context.applicationContext)
-    }
     DisposableEffect(audioController) {
         onDispose {
             audioController.release()
-            musicController.release()
         }
     }
     DisposableEffect(lifecycleOwner) {
@@ -133,8 +131,8 @@ fun GameScreen(
         lifecycleOwner?.lifecycle?.addObserver(observer)
         onDispose { lifecycleOwner?.lifecycle?.removeObserver(observer) }
     }
-    LaunchedEffect(musicEnabled, musicVolume, isPaused, appInForeground) {
-        musicController.update(musicEnabled, musicVolume, isPaused || !appInForeground)
+    SideEffect {
+        onMusicSceneChange(if (isPaused || !isCalibrated) SoloMusicScene.MENU else SoloMusicScene.GAME)
     }
     fun playSound(sound: GameSound) {
         if (soundEnabled) audioController.play(sound, soundVolume)

@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.material3.Scaffold
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -25,6 +26,10 @@ import com.danail.tilttogether.ui.theme.TiltTogetherTheme
 
 class MainActivity : ComponentActivity() {
     private val coopLobby by lazy { ViewModelProvider(this)[CoopLobbyViewModel::class.java] }
+    private val soloMusic by lazy { ViewModelProvider(this)[SoloMusicViewModel::class.java] }
+
+    override fun onStart() { super.onStart(); soloMusic.setForeground(true) }
+    override fun onStop() { soloMusic.setForeground(false); super.onStop() }
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
@@ -37,6 +42,10 @@ class MainActivity : ComponentActivity() {
                 var selectedLevel by rememberSaveable { mutableStateOf<Int?>(null) }
                 var settingsOpen by rememberSaveable { mutableStateOf(false) }
                 var coopRole by rememberSaveable { mutableStateOf<CoopRole?>(null) }
+                SideEffect {
+                    if (coopRole != null) soloMusic.select(null, settings.musicEnabled, settings.musicVolume)
+                    else if (selectedLevel == null) soloMusic.select(SoloMusicScene.MENU, settings.musicEnabled, settings.musicVolume)
+                }
                 DisposableEffect(settings.keepScreenAwake, selectedLevel) {
                     if (settings.keepScreenAwake && selectedLevel != null) {
                         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -68,6 +77,11 @@ class MainActivity : ComponentActivity() {
                             role = coopRole!!,
                             connection = coopLobby.connection,
                             sensitivity = settings.sensitivity,
+                            playerSettings = settings,
+                            onPlayerSettingsChange = { updated ->
+                                settings = updated
+                                repository.saveSettings(updated)
+                            },
                             onSensitivityChange = { sensitivity ->
                                 val updated = settings.copy(sensitivity = sensitivity)
                                 settings = updated
@@ -117,6 +131,7 @@ class MainActivity : ComponentActivity() {
                             soundVolume = settings.soundVolume,
                             musicEnabled = settings.musicEnabled,
                             musicVolume = settings.musicVolume,
+                            onMusicSceneChange = { scene -> soloMusic.select(scene, settings.musicEnabled, settings.musicVolume) },
                             onSettingsChanged = { updated ->
                                 val saved = updated.copy(keepScreenAwake = settings.keepScreenAwake)
                                 settings = saved
