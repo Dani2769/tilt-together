@@ -25,8 +25,10 @@ val COOP_LEVELS = listOf(
     COOP_LEVEL.copy(name = "Warm-up", description = "Work together to pass below the first wall and above the second. Reach the green goal.",
         difficulty = Difficulty.EASY, timeLimitSeconds = 90, movingObstacles = emptyList(),
         collectibles = emptyList(), checkpoints = emptyList(), hazards = emptyList()),
-    COOP_LEVEL.copy(name = "Relay", description = "Collect two keys, save the middle checkpoint and dodge the patrols to unlock the goal.",
-        difficulty = Difficulty.MEDIUM, hazards = emptyList()),
+    COOP_LEVEL.copy(name = "Relay", description = "Hold the gold switch for 2 seconds to open the gate. Collect both keys, save the checkpoint and dodge the remaining patrol.",
+        difficulty = Difficulty.MEDIUM, hazards = emptyList(),
+        movingObstacles = COOP_LEVEL.movingObstacles.drop(1),
+        pressureSwitch = PressureSwitch(BallPosition(0.20f, 0.68f), Obstacle(0.32f, 0.65f, 0.37f, 1f))),
     COOP_LEVEL.copy(name = "Neon Challenge", description = "Collect both keys and reach the goal in 100 seconds. Faster patrols and red hazard zones demand careful timing.",
         difficulty = Difficulty.HARD, timeLimitSeconds = 100,
         movingObstacles = COOP_LEVEL.movingObstacles.map { it.copy(periodSeconds = it.periodSeconds * 0.7f) },
@@ -83,21 +85,27 @@ data class CoopRoundState(
     val events: List<CoopFeedbackEvent> = emptyList(),
     val levelIndex: Int = 1,
     val roundId: Int = token,
-    val pauseReason: CoopPauseReason? = null
+    val pauseReason: CoopPauseReason? = null,
+    val switchHold: Float = 0f,
+    val gateOpen: Boolean = false
 ) {
     val seconds get() = ceil(remaining.toDouble()).toInt()
     fun frame(): String = "ROUND $token ${phase.name} ${ball.x} ${ball.y} $remaining $countdown $health $hits ${if (hostCalibrated) 1 else 0} ${if (guestCalibrated) 1 else 0} $elapsed ${collectedIds.sorted().joinToString(",").ifEmpty { "-" }} ${activeCheckpointId ?: "-"} $slowdownRemaining $damageCooldown " +
-        events.joinToString(",") { "${it.id}:${it.token}:${it.sound.name}" }.ifEmpty { "-" } + " $levelIndex $roundId ${pauseReason?.name ?: "-"}"
+        events.joinToString(",") { "${it.id}:${it.token}:${it.sound.name}" }.ifEmpty { "-" } + " $levelIndex $roundId ${pauseReason?.name ?: "-"} $switchHold ${if (gateOpen) 1 else 0}"
 
     companion object {
         fun parse(frame: String): CoopRoundState {
             val p = frame.split(' ')
-            require(p.size == 20 && p[0] == "ROUND")
+            require(p.size == 22 && p[0] == "ROUND")
             val levelIndex = p[17].toInt().also { require(it in COOP_LEVELS.indices) }
             val level = COOP_LEVELS[levelIndex]
             val roundId = p[18].toInt().also { require(it > 0 && it <= p[1].toInt()) }
             fun number(i: Int, max: Float): Float = p[i].toFloat().also { require(it.isFinite() && it in 0f..max) }
             require(p[9] in listOf("0", "1") && p[10] in listOf("0", "1"))
+            require(p[21] in listOf("0", "1"))
+            val switchHold = number(20, level.pressureSwitch?.holdSeconds ?: 0f)
+            val gateOpen = p[21] == "1"
+            require(!gateOpen || (level.pressureSwitch != null && switchHold == level.pressureSwitch.holdSeconds))
             val keys = if (p[12] == "-") emptySet() else p[12].split(',').toSet()
             require(keys.all { id -> level.collectibles.any { it.id == id } })
             val checkpoint = p[13].takeUnless { it == "-" }
@@ -116,7 +124,7 @@ data class CoopRoundState(
                 p[8].toInt().also { require(it >= 0) }, p[9] == "1", p[10] == "1",
                 number(11, level.timeLimitSeconds + 1f), keys, checkpoint,
                 number(14, WALL_SLOWDOWN_SECONDS), number(15, DAMAGE_COOLDOWN_SECONDS), events, levelIndex, roundId,
-                p[19].takeUnless { it == "-" }?.let(CoopPauseReason::valueOf)
+                p[19].takeUnless { it == "-" }?.let(CoopPauseReason::valueOf), switchHold, gateOpen
             )
         }
     }
@@ -145,7 +153,8 @@ internal class CoopRoundEngine(token: Int, private val level: GameLevel = COOP_L
     fun suspendRound(reason: CoopPauseReason = CoopPauseReason.REQUESTED) {
         if (state.phase == CoopPhase.WON || state.phase == CoopPhase.LOST) return
         state = state.copy(token = state.token + 1, phase = CoopPhase.CALIBRATING,
-            hostCalibrated = false, guestCalibrated = false, countdown = 3f, pauseReason = reason)
+            hostCalibrated = false, guestCalibrated = false, countdown = 3f, pauseReason = reason,
+            switchHold = if (state.gateOpen) state.switchHold else 0f)
         touching = false
     }
 
@@ -185,12 +194,23 @@ internal class CoopRoundEngine(token: Int, private val level: GameLevel = COOP_L
         if (movingContact) {
             damageAndRespawn()
         } else {
-            val move = tryMoveBall(state.ball, delta.x, delta.y, level.obstacles + moving, COOP_ASPECT)
+            val gate = level.pressureSwitch?.gate?.takeUnless { state.gateOpen }
+            val move = tryMoveBall(state.ball, delta.x, delta.y, level.obstacles + moving + listOfNotNull(gate), COOP_ASPECT)
             val hazards = level.hazards.map { it.bounds }
             if (ballIntersectsAnyObstacle(move.position, hazards, COOP_ASPECT)) {
                 damageAndRespawn()
             } else {
                 state = state.copy(ball = move.position)
+                level.pressureSwitch?.let { plate ->
+                    if (!state.gateOpen) {
+                        // Require the whole ball on the plate, using the same aspect ratio as rendering.
+                        val dx = (state.ball.x - plate.position.x) * COOP_ASPECT
+                        val dy = state.ball.y - plate.position.y
+                        val inside = sqrt(dx * dx + dy * dy) <= plate.radius - BALL_RADIUS
+                        val hold = if (inside) (state.switchHold + dt).coerceAtMost(plate.holdSeconds) else 0f
+                        state = state.copy(switchHold = hold, gateOpen = hold >= plate.holdSeconds)
+                    }
+                }
                 if (move.collided && !touching) {
                     while (wallHits.isNotEmpty() && state.elapsed - wallHits.first() > RAPID_WALL_HIT_WINDOW_SECONDS) wallHits.removeFirst()
                     wallHits.addLast(state.elapsed)
@@ -223,6 +243,7 @@ internal class CoopRoundEngine(token: Int, private val level: GameLevel = COOP_L
     }
 
     private fun damageAndRespawn() {
+        if (!state.gateOpen) state = state.copy(switchHold = 0f)
         val respawn = level.checkpoints.firstOrNull { it.id == state.activeCheckpointId }?.position ?: level.start
         // Immunity prevents repeated damage, not respawning or physical contact handling.
         if (state.damageCooldown > 0f) {

@@ -86,6 +86,12 @@ class CoopRoundTest {
                 fail("Unreachable waypoint $x,$y: ${engine.state}")
             }
             go(0.16f, 0.5f); go(0.16f, 0.80f); go(0.16f, 0.72f)
+            level.pressureSwitch?.let { plate ->
+                go(plate.position.x, plate.position.y)
+                repeat(41) { engine.tick(0.05f, 0f, 0f) }
+                assertTrue(engine.state.gateOpen)
+                go(0.20f, 0.72f)
+            }
             go(0.50f, 0.72f); go(0.50f, 0.50f); go(0.50f, 0.23f)
             go(0.80f, 0.23f); go(0.90f, 0.23f); go(0.90f, 0.50f)
             assertEquals(CoopPhase.WON, engine.state.phase)

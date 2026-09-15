@@ -36,6 +36,8 @@ fun GameBoard(
     animationSeconds: Float = 0f,
     damageImmune: Boolean = false,
     wallPenaltyActive: Boolean = false,
+    switchHold: Float = 0f,
+    gateOpen: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val boardShape = RoundedCornerShape(22.dp)
@@ -59,6 +61,24 @@ fun GameBoard(
             val wallDepth = 7.dp.toPx()
 
             drawRect(color = BoardRim, style = Stroke(width = 4.dp.toPx()))
+
+            level.pressureSwitch?.let { plate ->
+                val center = Offset(size.width * plate.position.x, size.height * plate.position.y)
+                val radius = size.minDimension * plate.radius
+                val color = if (gateOpen) Color(0xFF6AFFAB) else Color(0xFFFFD65A)
+                drawCircle(color.copy(alpha = 0.15f), radius + 5.dp.toPx(), center)
+                drawCircle(color.copy(alpha = 0.3f), radius, center)
+                drawCircle(color, radius, center, style = Stroke(2.dp.toPx()))
+                drawArc(color, -90f, 360f * (switchHold / plate.holdSeconds).coerceIn(0f, 1f), false,
+                    Offset(center.x - radius, center.y - radius), Size(radius * 2, radius * 2),
+                    style = Stroke(6.dp.toPx()))
+                // A matching gold gate becomes a faint green outline once permanently open.
+                val gate = plate.gate
+                val topLeft = Offset(size.width * gate.left, size.height * gate.top)
+                val gateSize = Size(size.width * (gate.right - gate.left), size.height * (gate.bottom - gate.top))
+                if (!gateOpen) drawRect(color.copy(alpha = 0.85f), topLeft, gateSize)
+                drawRect(color.copy(alpha = if (gateOpen) 0.25f else 1f), topLeft, gateSize, style = Stroke(2.dp.toPx()))
+            }
 
             val hazardPulse = 0.48f + 0.22f * sin(animationSeconds * 5f)
             level.hazards.forEach { hazard ->

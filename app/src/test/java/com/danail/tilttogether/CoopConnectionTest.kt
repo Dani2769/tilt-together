@@ -7,6 +7,35 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class CoopConnectionTest {
+    @Test fun relaySwitchProgressAndOpenGateReachGuest() {
+        CoopConnection().use { host -> CoopConnection().use { guest ->
+            host.host("127.0.0.1"); connect(host, guest)
+            host.selectLevel(1)
+            awaitState(guest) { it.selectedLevelIndex == 1 }
+            host.setReady(true); guest.setReady(true)
+            awaitState(host) { it.hostReady && it.guestReady }; host.startGame()
+            val token = awaitState(guest) { it.round != null }.round!!.token
+            host.calibrated(token); guest.calibrated(token)
+            val plate = COOP_LEVELS[1].pressureSwitch!!
+            val deadline = System.nanoTime() + 12_000_000_000L
+            var sawProgress = false
+            while (!guest.state.value.round!!.gateOpen && System.nanoTime() < deadline) {
+                val r = host.state.value.round!!
+                host.input(token, ((plate.position.x - r.ball.x) * 100f).coerceIn(-1f, 1f))
+                guest.input(token, ((plate.position.y - r.ball.y) * 100f).coerceIn(-1f, 1f))
+                val received = guest.state.value.round!!
+                if (received.switchHold > 0f && !received.gateOpen) sawProgress = true
+                Thread.sleep(20)
+            }
+            assertTrue(sawProgress)
+            assertTrue(guest.state.value.round!!.gateOpen)
+            assertTrue(host.state.value.round!!.gateOpen)
+            guest.suspendRound(token)
+            val paused = awaitState(guest) { it.round!!.phase == CoopPhase.CALIBRATING }.round!!
+            assertTrue(paused.gateOpen)
+        } }
+    }
+
     @Test fun startupInputDelayKeepsCalibrationAndCountdownWaitsForBothPhones() {
         CoopConnection().use { host -> CoopConnection().use { guest ->
             host.host("127.0.0.1"); connect(host, guest)

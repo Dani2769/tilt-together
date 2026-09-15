@@ -140,11 +140,11 @@ class CoopConnection : Closeable {
     private fun hostPeer(active: Session, wire: Wire, code: String) {
         var admitted = false
         try {
-            if (wire.read() != "TILT_LOBBY 6 $code") {
+            if (wire.read() != "TILT_LOBBY 7 $code") {
                 wire.send("ERROR CODE_OR_VERSION")
                 return
             }
-            wire.send("WELCOME 6")
+            wire.send("WELCOME 7")
             admitted = true
             publish(active) { it.copy(status = CoopStatus.CONNECTED, hostReady = false,
                 guestReady = false, message = "Second player connected.") }
@@ -209,9 +209,9 @@ class CoopConnection : Closeable {
                 socket.tcpNoDelay = true
                 val wire = Wire(socket)
                 active.peer = wire
-                wire.send("TILT_LOBBY 6 $code")
+                wire.send("TILT_LOBBY 7 $code")
                 val response = wire.read()
-                if (response != "WELCOME 6") {
+                if (response != "WELCOME 7") {
                     failure = "Room code or app version does not match. Check the host's details."
                     throw IOException("Handshake rejected")
                 }

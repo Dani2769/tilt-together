@@ -175,6 +175,7 @@ fun CoopGameScreen(connection: CoopConnection, role: CoopRole, round: CoopRoundS
             val boardWidth = minOf(maxWidth, (maxHeight - 24.dp).coerceAtLeast(1.dp) * COOP_ASPECT + 24.dp)
             val boardHeight = (boardWidth - 24.dp) / COOP_ASPECT + 24.dp
             GameBoard(level, round.ball, obstacles = obstaclesAt(level, round.elapsed),
+                switchHold = round.switchHold, gateOpen = round.gateOpen,
                 collectedIds = round.collectedIds, activeCheckpointId = round.activeCheckpointId,
                 animationSeconds = round.elapsed, damageImmune = round.damageCooldown > 0f,
                 wallPenaltyActive = round.slowdownRemaining > 0f,

@@ -36,7 +36,11 @@ scores are persisted to solo progress.
 ### Test with two devices
 
 1. Install the same current build on both devices. This version uses lobby
-   protocol 6; older builds cannot join it.
+   protocol 7; older builds cannot join it.
+   Relay replaces its lower patrol with a gold pressure switch and gate. Keep
+   the entire ball on the switch for two seconds to permanently open the gate
+   toward the second key. Leaving early, pausing, or respawning resets an
+   unfinished hold. The host shares hold progress and gate state with the guest.
    Short tilt-update gaps freeze the countdown/simulation instead of forcing
    recalibration. After three seconds without updates, both players pause and
    see which player's input stopped. Background/rotation pauses remain immediate.
