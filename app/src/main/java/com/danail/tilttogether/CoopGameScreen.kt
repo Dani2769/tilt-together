@@ -39,6 +39,11 @@ fun CoopGameScreen(connection: CoopConnection, role: CoopRole, round: CoopRoundS
     val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
     val rotation = LocalContext.current.display?.rotation ?: 0
     val activity = LocalContext.current as Activity
+    val records = remember { CoopRecordsRepository(activity.applicationContext) }
+    val previousBestScore = rememberSaveable(round.roundId) { records.load(round.levelIndex)?.bestScore ?: -1 }
+    LaunchedEffect(round.roundId, round.result) {
+        round.result?.let { records.save(round.levelIndex, it) }
+    }
     val view = LocalView.current
     val owner = view.findViewTreeLifecycleOwner()
     // Load short effects while players are setting up, before gameplay events occur.
@@ -233,6 +238,18 @@ fun CoopGameScreen(connection: CoopConnection, role: CoopRole, round: CoopRoundS
                             Text(if (round.phase == CoopPhase.WON) "Goal reached together!" else if (round.health == 0) "Out of hearts!" else "Time's up!",
                                 style = MaterialTheme.typography.headlineSmall, color = Color.Cyan)
                             Text(if (practice) "Practice complete! Ready for the main courses?" else "${round.hits} hits • ${formatTime(round.seconds)} remaining", color = Color.White)
+                            round.result?.let { result ->
+                                Text("TEAM SCORE ${result.score} • ${"★".repeat(result.stars)}${"☆".repeat(3 - result.stars)}",
+                                    style = MaterialTheme.typography.titleLarge, color = Color.Yellow)
+                                Text("Completed in ${formatTime(result.elapsedSeconds)} • ${result.health} hearts • ${result.hits} collisions", color = Color.White)
+                                Text(when {
+                                    previousBestScore < 0 -> "First team record on this device!"
+                                    result.score > previousBestScore -> "New best team score on this device!"
+                                    result.score == previousBestScore -> "Matched this device's best team score!"
+                                    else -> "This device's best team score: $previousBestScore"
+                                }, color = Color.Cyan)
+                                Text("Stars reward speed, remaining hearts and fewer collisions.", color = Color.White)
+                            }
                             val lastLevel = round.levelIndex == COOP_LEVELS.lastIndex
                             if (round.phase == CoopPhase.WON && lastLevel) Text("Final course complete!", color = Color.White)
                             if (role == CoopRole.HOST) {

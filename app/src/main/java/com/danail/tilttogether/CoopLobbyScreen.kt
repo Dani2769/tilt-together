@@ -57,6 +57,7 @@ fun CoopLobbyScreen(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val records = remember { CoopRecordsRepository(context) }
     val lobby by connection.state.collectAsState()
     val round = lobby.round
     // Use the activity-retained players, also during shared pause/calibration.
@@ -158,6 +159,13 @@ fun CoopLobbyScreen(
                             style = MaterialTheme.typography.titleLarge)
                         Text(if (practice) "Guided • No timer • No health loss" else "${selected.difficulty.name} • ${selected.timeLimitSeconds}s", color = Color.White)
                         Text(selected.description, color = Color.White)
+                        if (!practice) {
+                            val record = records.load(lobby.selectedLevelIndex)
+                            Text(if (record == null) "No team record on this device yet." else
+                                "Local team bests • Score ${record.bestScore} • ${record.bestStars}/3 stars\n" +
+                                    "Fastest ${formatTime(record.fastestSeconds)} • Fewest collisions ${record.fewestHits}", color = Color.Yellow)
+                            Text("Records are saved per device, across co-op partners.", color = Color.White)
+                        }
                         if (role == CoopRole.HOST) {
                             FilterChip(selected = practice, onClick = { connection.selectLevel(COOP_PRACTICE_INDEX) },
                                 label = { Text("Practice together") })

@@ -91,18 +91,22 @@ data class CoopRoundState(
     val switchHold: Float = 0f,
     val gateOpen: Boolean = false,
     val practiceStep: Int = 0,
-    val controlsSwapped: Boolean = false
+    val controlsSwapped: Boolean = false,
+    val result: CoopResult? = null
 ) {
     val seconds get() = ceil(remaining.toDouble()).toInt()
     fun frame(): String = "ROUND $token ${phase.name} ${ball.x} ${ball.y} $remaining $countdown $health $hits ${if (hostCalibrated) 1 else 0} ${if (guestCalibrated) 1 else 0} $elapsed ${collectedIds.sorted().joinToString(",").ifEmpty { "-" }} ${activeCheckpointId ?: "-"} $slowdownRemaining $damageCooldown " +
-        events.joinToString(",") { "${it.id}:${it.token}:${it.sound.name}" }.ifEmpty { "-" } + " $levelIndex $roundId ${pauseReason?.name ?: "-"} $switchHold ${if (gateOpen) 1 else 0} $practiceStep ${if (controlsSwapped) 1 else 0}"
+        events.joinToString(",") { "${it.id}:${it.token}:${it.sound.name}" }.ifEmpty { "-" } + " $levelIndex $roundId ${pauseReason?.name ?: "-"} $switchHold ${if (gateOpen) 1 else 0} $practiceStep ${if (controlsSwapped) 1 else 0} ${result?.encode() ?: "-"}"
 
     companion object {
         fun parse(frame: String): CoopRoundState {
             val p = frame.split(' ')
-            require(p.size == 24 && p[0] == "ROUND")
+            require(p.size == 25 && p[0] == "ROUND")
             val levelIndex = p[17].toInt().also { require(it in COOP_COURSES.indices) }
             val level = COOP_COURSES[levelIndex]
+            val result = p[24].takeUnless { it == "-" }?.let(CoopResult::decode)
+            require(result == null || (p[2] == "WON" && levelIndex in COOP_LEVELS.indices &&
+                result.elapsedSeconds <= level.timeLimitSeconds && result.health == p[7].toInt() && result.hits == p[8].toInt()))
             require(p[23] in listOf("0", "1"))
             require(levelIndex != COOP_PRACTICE_INDEX || p[23] == "0")
             val practiceStep = p[22].toInt().also { require(it in 0..if (levelIndex == COOP_PRACTICE_INDEX) 4 else 0) }
@@ -131,7 +135,7 @@ data class CoopRoundState(
                 p[8].toInt().also { require(it >= 0) }, p[9] == "1", p[10] == "1",
                 number(11, if (levelIndex == COOP_PRACTICE_INDEX) Float.MAX_VALUE else level.timeLimitSeconds + 1f), keys, checkpoint,
                 number(14, WALL_SLOWDOWN_SECONDS), number(15, DAMAGE_COOLDOWN_SECONDS), events, levelIndex, roundId,
-                p[19].takeUnless { it == "-" }?.let(CoopPauseReason::valueOf), switchHold, gateOpen, practiceStep, p[23] == "1"
+                p[19].takeUnless { it == "-" }?.let(CoopPauseReason::valueOf), switchHold, gateOpen, practiceStep, p[23] == "1", result
             )
         }
     }
@@ -197,6 +201,7 @@ internal class CoopRoundEngine(token: Int, private val level: GameLevel = COOP_L
         // Small steps also catch moving walls sweeping across a stationary ball.
         val steps = ceil((dt / 0.005f).toDouble()).toInt().coerceAtLeast(1)
         repeat(steps) { if (state.phase == CoopPhase.PLAYING) step(dt / steps, TiltInput(x / scale, y / scale)) }
+        if (state.phase == CoopPhase.WON && state.result == null) state = state.copy(result = calculateCoopResult(state))
     }
 
     private fun step(dt: Float, input: TiltInput) {

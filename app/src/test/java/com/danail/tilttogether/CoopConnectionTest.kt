@@ -169,6 +169,8 @@ class CoopConnectionTest {
                 Thread.sleep(20)
             }
             val won = awaitState(guest) { it.round!!.phase == CoopPhase.WON }.round!!
+            assertNotNull(won.result)
+            assertEquals(host.state.value.round!!.result, won.result)
             guest.retryGame()
             assertEquals(won.roundId, guest.state.value.round!!.roundId)
             host.retryGame()
@@ -179,6 +181,7 @@ class CoopConnectionTest {
             assertEquals(90f, retry.remaining, 0f)
             assertEquals(0, retry.hits)
             assertTrue(retry.events.isEmpty())
+            assertNull(retry.result)
             assertFalse(retry.hostCalibrated); assertFalse(retry.guestCalibrated)
             host.calibrated(token); guest.input(token, 1f)
             assertFalse(host.state.value.round!!.hostCalibrated)

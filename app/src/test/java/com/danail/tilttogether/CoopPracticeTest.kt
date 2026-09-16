@@ -29,6 +29,7 @@ class CoopPracticeTest {
         assertTrue(e.state.gateOpen)
         reach(e, COOP_PRACTICE.goal, 4)
         assertEquals(CoopPhase.WON, e.state.phase)
+        assertNull(e.state.result)
         assertEquals(MAX_HEALTH, e.state.health)
         assertEquals(0, coopRoundDestination(e.state, true))
         assertEquals(COOP_PRACTICE_INDEX, coopRoundDestination(e.state, false))
