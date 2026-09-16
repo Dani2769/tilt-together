@@ -38,6 +38,7 @@ fun GameBoard(
     wallPenaltyActive: Boolean = false,
     switchHold: Float = 0f,
     gateOpen: Boolean = false,
+    practiceTarget: BallPosition? = null,
     modifier: Modifier = Modifier
 ) {
     val boardShape = RoundedCornerShape(22.dp)
@@ -61,6 +62,13 @@ fun GameBoard(
             val wallDepth = 7.dp.toPx()
 
             drawRect(color = BoardRim, style = Stroke(width = 4.dp.toPx()))
+            practiceTarget?.let { target ->
+                val center = Offset(target.x * size.width, target.y * size.height)
+                val radius = size.minDimension * 0.06f
+                drawCircle(Color.Cyan.copy(alpha = 0.2f), radius, center)
+                drawCircle(Color.Cyan, radius, center, style = Stroke(3.dp.toPx()))
+                drawCircle(Color.White, 3.dp.toPx(), center)
+            }
 
             level.pressureSwitch?.let { plate ->
                 val center = Offset(size.width * plate.position.x, size.height * plate.position.y)

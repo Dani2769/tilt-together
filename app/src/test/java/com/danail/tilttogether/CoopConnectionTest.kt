@@ -7,6 +7,30 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class CoopConnectionTest {
+    @Test fun practiceSelectionAndTutorialStepSynchronize() {
+        CoopConnection().use { host -> CoopConnection().use { guest ->
+            host.host("127.0.0.1"); connect(host, guest)
+            host.selectLevel(COOP_PRACTICE_INDEX)
+            awaitState(guest) { it.selectedLevelIndex == COOP_PRACTICE_INDEX }
+            host.setReady(true); guest.setReady(true)
+            awaitState(host) { it.hostReady && it.guestReady }; host.startGame()
+            val token = awaitState(guest) { it.round != null }.round!!.token
+            host.calibrated(token); guest.calibrated(token)
+            val deadline = System.nanoTime() + 12_000_000_000L
+            while (guest.state.value.round!!.practiceStep == 0 && System.nanoTime() < deadline) {
+                host.input(token, 1f); guest.input(token, 0f); Thread.sleep(20)
+            }
+            assertEquals(1, guest.state.value.round!!.practiceStep)
+            assertEquals(0f, guest.state.value.round!!.remaining, 0f)
+            guest.suspendRound(token)
+            val paused = awaitState(guest) { it.round!!.phase == CoopPhase.CALIBRATING }.round!!
+            assertEquals(1, paused.practiceStep)
+            host.returnToRoom()
+            awaitState(guest) { it.round == null }
+            assertEquals(COOP_PRACTICE_INDEX, guest.state.value.selectedLevelIndex)
+        } }
+    }
+
     @Test fun relaySwitchProgressAndOpenGateReachGuest() {
         CoopConnection().use { host -> CoopConnection().use { guest ->
             host.host("127.0.0.1"); connect(host, guest)

@@ -152,12 +152,15 @@ fun CoopLobbyScreen(
                     }
                     Text(lobby.message, color = Color(0xFFB8B2D8))
                     if (lobby.status in listOf(CoopStatus.WAITING, CoopStatus.CONNECTED)) {
-                        val selected = COOP_LEVELS[lobby.selectedLevelIndex]
-                        Text("LEVEL ${lobby.selectedLevelIndex + 1} OF ${COOP_LEVELS.size} • ${selected.name}", color = Color.Cyan,
+                        val selected = COOP_COURSES[lobby.selectedLevelIndex]
+                        val practice = lobby.selectedLevelIndex == COOP_PRACTICE_INDEX
+                        Text(if (practice) "PRACTICE TOGETHER" else "LEVEL ${lobby.selectedLevelIndex + 1} OF ${COOP_LEVELS.size} • ${selected.name}", color = Color.Cyan,
                             style = MaterialTheme.typography.titleLarge)
-                        Text("${selected.difficulty.name} • ${selected.timeLimitSeconds}s", color = Color.White)
+                        Text(if (practice) "Guided • No timer • No health loss" else "${selected.difficulty.name} • ${selected.timeLimitSeconds}s", color = Color.White)
                         Text(selected.description, color = Color.White)
                         if (role == CoopRole.HOST) {
+                            FilterChip(selected = practice, onClick = { connection.selectLevel(COOP_PRACTICE_INDEX) },
+                                label = { Text("Practice together") })
                             COOP_LEVELS.forEachIndexed { index, level ->
                                 FilterChip(selected = index == lobby.selectedLevelIndex,
                                     onClick = { connection.selectLevel(index) },

@@ -140,11 +140,11 @@ class CoopConnection : Closeable {
     private fun hostPeer(active: Session, wire: Wire, code: String) {
         var admitted = false
         try {
-            if (wire.read() != "TILT_LOBBY 7 $code") {
+if (wire.read() != "TILT_LOBBY 8 $code") {
                 wire.send("ERROR CODE_OR_VERSION")
                 return
             }
-            wire.send("WELCOME 7")
+wire.send("WELCOME 8")
             admitted = true
             publish(active) { it.copy(status = CoopStatus.CONNECTED, hostReady = false,
                 guestReady = false, message = "Second player connected.") }
@@ -209,9 +209,9 @@ class CoopConnection : Closeable {
                 socket.tcpNoDelay = true
                 val wire = Wire(socket)
                 active.peer = wire
-                wire.send("TILT_LOBBY 7 $code")
+wire.send("TILT_LOBBY 8 $code")
                 val response = wire.read()
-                if (response != "WELCOME 7") {
+if (response != "WELCOME 8") {
                     failure = "Room code or app version does not match. Check the host's details."
                     throw IOException("Handshake rejected")
                 }
@@ -231,7 +231,7 @@ class CoopConnection : Closeable {
                                 throw IOException("Invalid host message")
                             }
                             connected = true
-                            val selected = fields[3].toInt().also { require(it in COOP_LEVELS.indices) }
+val selected = fields[3].toInt().also { require(it in COOP_COURSES.indices) }
                             val revision = fields[4].toInt().also { require(it >= 0) }
                             publish(active) { it.copy(status = CoopStatus.CONNECTED,
                                 hostReady = fields[1] == "1", guestReady = fields[2] == "1",
@@ -279,7 +279,7 @@ class CoopConnection : Closeable {
     @Synchronized fun selectLevel(index: Int) {
         val active = session ?: return
         val s = state.value
-        if (index !in COOP_LEVELS.indices || s.role != CoopRole.HOST || s.round != null ||
+if (index !in COOP_COURSES.indices || s.role != CoopRole.HOST || s.round != null ||
             s.status !in listOf(CoopStatus.WAITING, CoopStatus.CONNECTED) || index == s.selectedLevelIndex) return
         publish(active) { it.copy(selectedLevelIndex = index, selectionRevision = it.selectionRevision + 1,
             hostReady = false, guestReady = false) }
@@ -305,7 +305,7 @@ class CoopConnection : Closeable {
 
     private fun beginRound(active: Session, index: Int) {
         active.tokenCounter++
-        active.engine = CoopRoundEngine(active.tokenCounter, COOP_LEVELS[index], index)
+active.engine = CoopRoundEngine(active.tokenCounter, COOP_COURSES[index], index)
         active.hostInput = 0f
         active.guestInput = 0f
         active.hostInputAt = 0L
