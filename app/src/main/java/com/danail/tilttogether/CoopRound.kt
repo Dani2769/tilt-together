@@ -38,6 +38,7 @@ val COOP_LEVELS = listOf(
 enum class CoopPhase { CALIBRATING, COUNTDOWN, PLAYING, WON, LOST }
 
 enum class CoopPauseReason(val message: String) {
+    CONTROLS_SWAPPED("Controls swapped. Both players must recalibrate for their new axis."),
     REQUESTED("A player opened pause or changed settings."),
     BACKGROUND("A player's app left the foreground."),
     ORIENTATION("A player's screen rotated or needs fresh calibration."),
@@ -89,18 +90,21 @@ data class CoopRoundState(
     val pauseReason: CoopPauseReason? = null,
     val switchHold: Float = 0f,
     val gateOpen: Boolean = false,
-    val practiceStep: Int = 0
+    val practiceStep: Int = 0,
+    val controlsSwapped: Boolean = false
 ) {
     val seconds get() = ceil(remaining.toDouble()).toInt()
     fun frame(): String = "ROUND $token ${phase.name} ${ball.x} ${ball.y} $remaining $countdown $health $hits ${if (hostCalibrated) 1 else 0} ${if (guestCalibrated) 1 else 0} $elapsed ${collectedIds.sorted().joinToString(",").ifEmpty { "-" }} ${activeCheckpointId ?: "-"} $slowdownRemaining $damageCooldown " +
-        events.joinToString(",") { "${it.id}:${it.token}:${it.sound.name}" }.ifEmpty { "-" } + " $levelIndex $roundId ${pauseReason?.name ?: "-"} $switchHold ${if (gateOpen) 1 else 0} $practiceStep"
+        events.joinToString(",") { "${it.id}:${it.token}:${it.sound.name}" }.ifEmpty { "-" } + " $levelIndex $roundId ${pauseReason?.name ?: "-"} $switchHold ${if (gateOpen) 1 else 0} $practiceStep ${if (controlsSwapped) 1 else 0}"
 
     companion object {
         fun parse(frame: String): CoopRoundState {
             val p = frame.split(' ')
-            require(p.size == 23 && p[0] == "ROUND")
+            require(p.size == 24 && p[0] == "ROUND")
             val levelIndex = p[17].toInt().also { require(it in COOP_COURSES.indices) }
             val level = COOP_COURSES[levelIndex]
+            require(p[23] in listOf("0", "1"))
+            require(levelIndex != COOP_PRACTICE_INDEX || p[23] == "0")
             val practiceStep = p[22].toInt().also { require(it in 0..if (levelIndex == COOP_PRACTICE_INDEX) 4 else 0) }
             val roundId = p[18].toInt().also { require(it > 0 && it <= p[1].toInt()) }
             fun number(i: Int, max: Float): Float = p[i].toFloat().also { require(it.isFinite() && it in 0f..max) }
@@ -127,7 +131,7 @@ data class CoopRoundState(
                 p[8].toInt().also { require(it >= 0) }, p[9] == "1", p[10] == "1",
                 number(11, if (levelIndex == COOP_PRACTICE_INDEX) Float.MAX_VALUE else level.timeLimitSeconds + 1f), keys, checkpoint,
                 number(14, WALL_SLOWDOWN_SECONDS), number(15, DAMAGE_COOLDOWN_SECONDS), events, levelIndex, roundId,
-                p[19].takeUnless { it == "-" }?.let(CoopPauseReason::valueOf), switchHold, gateOpen, practiceStep
+                p[19].takeUnless { it == "-" }?.let(CoopPauseReason::valueOf), switchHold, gateOpen, practiceStep, p[23] == "1"
             )
         }
     }
@@ -160,6 +164,17 @@ internal class CoopRoundEngine(token: Int, private val level: GameLevel = COOP_L
             hostCalibrated = false, guestCalibrated = false, countdown = 3f, pauseReason = reason,
             switchHold = if (state.gateOpen) state.switchHold else 0f)
         touching = false
+    }
+
+    fun swapControls(token: Int): Boolean {
+        if (token != state.token || practice || state.phase != CoopPhase.CALIBRATING || state.pauseReason == null) return false
+        state = state.copy(controlsSwapped = !state.controlsSwapped)
+        suspendRound(CoopPauseReason.CONTROLS_SWAPPED)
+        return true
+    }
+
+    fun tickPlayerInputs(seconds: Float, host: Float, guest: Float) {
+        if (state.controlsSwapped) tick(seconds, guest, host) else tick(seconds, host, guest)
     }
 
     fun tick(seconds: Float, horizontal: Float, vertical: Float) {

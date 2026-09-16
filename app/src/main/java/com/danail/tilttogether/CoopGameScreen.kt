@@ -35,6 +35,7 @@ fun CoopGameScreen(connection: CoopConnection, role: CoopRole, round: CoopRoundS
                    onLeave: () -> Unit) {
     val level = COOP_COURSES[round.levelIndex]
     val practice = round.levelIndex == COOP_PRACTICE_INDEX
+    val horizontalControl = (role == CoopRole.HOST) != round.controlsSwapped
     val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
     val rotation = LocalContext.current.display?.rotation ?: 0
     val activity = LocalContext.current as Activity
@@ -143,12 +144,12 @@ fun CoopGameScreen(connection: CoopConnection, role: CoopRole, round: CoopRoundS
             neutral?.let { (p, r) ->
                 // Discard the other player's axis before normalization.
                 val processed = processTilt(
-                    if (role == CoopRole.GUEST) angleDelta(pitch, p) else 0f,
-                    if (role == CoopRole.HOST) angleDelta(roll, r) else 0f,
+                    if (!horizontalControl) angleDelta(pitch, p) else 0f,
+                    if (horizontalControl) angleDelta(roll, r) else 0f,
                     horizontalActive, verticalActive)
                 horizontalActive = processed.horizontalActive
                 verticalActive = processed.verticalActive
-                input = (if (role == CoopRole.HOST) processed.input.x else processed.input.y) * sensitivity.speedMultiplier
+                input = (if (horizontalControl) processed.input.x else processed.input.y) * sensitivity.speedMultiplier
             }
         }
     )
@@ -196,9 +197,15 @@ fun CoopGameScreen(connection: CoopConnection, role: CoopRole, round: CoopRoundS
                             Text(if (round.pauseReason != null) "Game paused for both players" else "Set up your controls",
                                 style = MaterialTheme.typography.titleMedium, color = Color.White)
                             round.pauseReason?.let { Text(it.message, color = Color.Cyan) }
+                            if (role == CoopRole.HOST && round.pauseReason != null) {
+                                Button(onClick = { connection.swapControls(round.token) }, enabled = !practice) {
+                                    Text("Swap controls")
+                                }
+                                if (practice) Text("Practice uses fixed control roles.", color = Color.White)
+                            }
                             Text(if (practice) "Practice together" else "${round.levelIndex + 1}/${COOP_LEVELS.size} • ${level.name} • ${level.difficulty.name}", color = Color.Cyan)
                             Text(level.description, color = Color.White)
-                            Text(if (role == CoopRole.HOST) "You steer LEFT / RIGHT" else "You steer UP / DOWN",
+                            Text(if (horizontalControl) "You steer LEFT / RIGHT" else "You steer UP / DOWN",
                                 style = MaterialTheme.typography.titleLarge, color = Color.Cyan)
                             CoopSensitivitySelector(sensitivity, enabled = !awaitingCalibrationReset,
                                 onChange = ::changeSensitivity)
@@ -242,7 +249,8 @@ fun CoopGameScreen(connection: CoopConnection, role: CoopRole, round: CoopRoundS
             }
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            Text((if (role == CoopRole.HOST) "HOST • Left / Right" else "GUEST • Up / Down") +
+            Text((if (role == CoopRole.HOST) "HOST" else "GUEST") +
+                (if (horizontalControl) " • Left / Right" else " • Up / Down") +
                 when {
                     practice -> " • Follow the guide above"
                     round.slowdownRemaining > 0f -> " • SLOWED"

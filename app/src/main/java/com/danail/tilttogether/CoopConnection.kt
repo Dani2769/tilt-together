@@ -140,11 +140,11 @@ class CoopConnection : Closeable {
     private fun hostPeer(active: Session, wire: Wire, code: String) {
         var admitted = false
         try {
-if (wire.read() != "TILT_LOBBY 8 $code") {
+if (wire.read() != "TILT_LOBBY 9 $code") {
                 wire.send("ERROR CODE_OR_VERSION")
                 return
             }
-wire.send("WELCOME 8")
+wire.send("WELCOME 9")
             admitted = true
             publish(active) { it.copy(status = CoopStatus.CONNECTED, hostReady = false,
                 guestReady = false, message = "Second player connected.") }
@@ -209,9 +209,9 @@ wire.send("WELCOME 8")
                 socket.tcpNoDelay = true
                 val wire = Wire(socket)
                 active.peer = wire
-wire.send("TILT_LOBBY 8 $code")
+wire.send("TILT_LOBBY 9 $code")
                 val response = wire.read()
-if (response != "WELCOME 8") {
+if (response != "WELCOME 9") {
                     failure = "Room code or app version does not match. Check the host's details."
                     throw IOException("Handshake rejected")
                 }
@@ -336,7 +336,7 @@ active.engine = CoopRoundEngine(active.tokenCounter, COOP_COURSES[index], index)
             // Never finish the countdown or move using stale controls. Short startup/UI
             // gaps wait here without throwing away both players' calibration.
             else if (coopInputsFresh(now, active.hostInputAt, active.guestInputAt))
-                engine.tick(dt, active.hostInput, active.guestInput)
+                engine.tickPlayerInputs(dt, active.hostInput, active.guestInput)
         }
         publishRound(active)
     }
@@ -364,6 +364,16 @@ active.engine = CoopRoundEngine(active.tokenCounter, COOP_COURSES[index], index)
     }
 
     fun calibrated(token: Int) = control("CAL", token)
+    @Synchronized fun swapControls(token: Int) {
+        val active = session ?: return
+        if (state.value.role != CoopRole.HOST || state.value.status != CoopStatus.CONNECTED) return
+        if (active.engine?.swapControls(token) != true) return
+        active.hostInput = 0f
+        active.guestInput = 0f
+        active.hostInputAt = 0L
+        active.guestInputAt = 0L
+        publishRound(active)
+    }
     fun suspendRound(token: Int, reason: CoopPauseReason = CoopPauseReason.REQUESTED) = control("SUSPEND", token, reason = reason)
     fun input(token: Int, value: Float) {
         if (value.isFinite()) control("INPUT", token, value.coerceIn(-1.35f, 1.35f))

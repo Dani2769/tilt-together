@@ -7,6 +7,35 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class CoopConnectionTest {
+    @Test fun onlyHostCanSwapAndGuestReceivesNewAssignment() {
+        CoopConnection().use { host -> CoopConnection().use { guest ->
+            host.host("127.0.0.1"); connect(host, guest)
+            host.setReady(true); guest.setReady(true)
+            awaitState(host) { it.hostReady && it.guestReady }; host.startGame()
+            val token = awaitState(guest) { it.round != null }.round!!.token
+            host.suspendRound(token)
+            val paused = awaitState(guest) { it.round!!.token != token }.round!!
+            guest.swapControls(paused.token)
+            assertFalse(host.state.value.round!!.controlsSwapped)
+            host.calibrated(paused.token)
+            host.swapControls(paused.token)
+            val swapped = awaitState(guest) { it.round!!.controlsSwapped }.round!!
+            assertEquals(CoopPauseReason.CONTROLS_SWAPPED, swapped.pauseReason)
+            assertFalse(swapped.hostCalibrated || swapped.guestCalibrated)
+            guest.calibrated(paused.token); guest.input(paused.token, 1f)
+            assertFalse(host.state.value.round!!.guestCalibrated)
+            host.calibrated(swapped.token); guest.calibrated(swapped.token)
+            repeat(110) { host.input(swapped.token, 0f); guest.input(swapped.token, 0f); Thread.sleep(33) }
+            awaitState(guest) { it.round!!.phase == CoopPhase.PLAYING }
+            val start = host.state.value.round!!.ball
+            repeat(10) { host.input(swapped.token, 0.5f); guest.input(swapped.token, 0f); Thread.sleep(33) }
+            val moved = awaitState(guest) { it.round!!.ball.y > start.y }.round!!
+            assertEquals(start.x, moved.ball.x, 0f)
+            assertEquals(CoopRole.HOST, host.state.value.role)
+            assertEquals(CoopRole.GUEST, guest.state.value.role)
+        } }
+    }
+
     @Test fun practiceSelectionAndTutorialStepSynchronize() {
         CoopConnection().use { host -> CoopConnection().use { guest ->
             host.host("127.0.0.1"); connect(host, guest)
