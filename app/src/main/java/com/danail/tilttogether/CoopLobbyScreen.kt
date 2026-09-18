@@ -62,7 +62,21 @@ fun CoopLobbyScreen(
     val round = lobby.round
     // Use the activity-retained players, also during shared pause/calibration.
     // SideEffect applies current volume settings without restarting either track.
-    SideEffect { onMusicSceneChange(coopMusicScene(round?.phase)) }
+    SideEffect { onMusicSceneChange(if (lobby.status == CoopStatus.RECONNECTING) SoloMusicScene.MENU else coopMusicScene(round?.phase)) }
+    if (lobby.status == CoopStatus.RECONNECTING) {
+        BackHandler { connection.cancelRecovery() }
+        Column(modifier.fillMaxSize().background(Color(0xFF09051B)).safeDrawingPadding()
+            .verticalScroll(rememberScrollState()).padding(24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+            Text("Connection lost", style = MaterialTheme.typography.headlineMedium, color = Color.Cyan)
+            Text(lobby.message, color = Color.White)
+            Text("${lobby.recoverySeconds}s remaining • Round frozen", color = Color.Yellow)
+            Text("Use the same Wi-Fi. Both players will recalibrate after reconnecting.", color = Color.White)
+            CircularProgressIndicator()
+            Button(onClick = { connection.cancelRecovery() }) { Text("Return to lobby") }
+        }
+        return
+    }
     if (round != null && lobby.status == CoopStatus.CONNECTED) {
         key(round.roundId) {
         CoopGameScreen(connection, role, round, sensitivity, onSensitivityChange,

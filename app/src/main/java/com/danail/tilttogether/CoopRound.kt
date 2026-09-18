@@ -38,6 +38,7 @@ val COOP_LEVELS = listOf(
 enum class CoopPhase { CALIBRATING, COUNTDOWN, PLAYING, WON, LOST }
 
 enum class CoopPauseReason(val message: String) {
+    CONNECTION_LOST("Connection restored. Both players must recalibrate before resuming."),
     CONTROLS_SWAPPED("Controls swapped. Both players must recalibrate for their new axis."),
     REQUESTED("A player opened pause or changed settings."),
     BACKGROUND("A player's app left the foreground."),
