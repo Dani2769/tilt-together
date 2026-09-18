@@ -1,0 +1,335 @@
+package com.danail.tilttogether.coop
+
+import com.danail.tilttogether.game.Checkpoint
+import com.danail.tilttogether.game.Difficulty
+import com.danail.tilttogether.game.PressureSwitch
+
+import com.danail.tilttogether.audio.GameSound
+import com.danail.tilttogether.game.BALL_RADIUS
+import com.danail.tilttogether.game.BallPosition
+import com.danail.tilttogether.game.Collectible
+import com.danail.tilttogether.game.DAMAGE_COOLDOWN_SECONDS
+import com.danail.tilttogether.game.GameLevel
+import com.danail.tilttogether.game.HazardZone
+import com.danail.tilttogether.game.MAX_HEALTH
+import com.danail.tilttogether.game.MovementAxis
+import com.danail.tilttogether.game.MovingObstacle
+import com.danail.tilttogether.game.Obstacle
+import com.danail.tilttogether.game.RAPID_WALL_HIT_THRESHOLD
+import com.danail.tilttogether.game.RAPID_WALL_HIT_WINDOW_SECONDS
+import com.danail.tilttogether.game.TiltInput
+import com.danail.tilttogether.game.WALL_SLOWDOWN_MULTIPLIER
+import com.danail.tilttogether.game.WALL_SLOWDOWN_SECONDS
+import com.danail.tilttogether.game.ballIntersectsAnyObstacle
+import com.danail.tilttogether.game.checkpointAt
+import com.danail.tilttogether.game.collectibleIdsAt
+import com.danail.tilttogether.game.isGoalUnlocked
+import com.danail.tilttogether.game.isInsideGoal
+import com.danail.tilttogether.game.movementIntersectsAnyObstacle
+import com.danail.tilttogether.game.movingObstaclesAt
+import com.danail.tilttogether.game.tryMoveBall
+import com.danail.tilttogether.input.TILT_SPEED_PER_SECOND
+import com.danail.tilttogether.input.tiltDisplacement
+
+import kotlin.math.ceil
+import kotlin.math.abs
+import kotlin.math.sqrt
+
+internal const val COOP_ASPECT = 2f
+val COOP_LEVEL = GameLevel(
+    name = "Neon Relay",
+    description = "Collect both keys, activate the checkpoint and avoid the patrols.",
+    start = BallPosition(0.1f, 0.5f), goal = BallPosition(0.9f, 0.5f),
+    timeLimitSeconds = 150,
+    obstacles = listOf(Obstacle(0.32f, 0f, 0.37f, 0.65f), Obstacle(0.63f, 0.35f, 0.68f, 1f)),
+    movingObstacles = listOf(
+        MovingObstacle(Obstacle(0.33f, 0.80f, 0.36f, 0.94f), MovementAxis.HORIZONTAL, 0.13f, 6f),
+        MovingObstacle(Obstacle(0.73f, 0.075f, 0.80f, 0.13f), MovementAxis.VERTICAL, 0.035f, 5f)
+    ),
+    collectibles = listOf(Collectible("relay-a", BallPosition(0.16f, 0.80f)),
+        Collectible("relay-b", BallPosition(0.80f, 0.23f))),
+    checkpoints = listOf(Checkpoint("relay-mid", BallPosition(0.50f, 0.50f))),
+    hazards = listOf(HazardZone("relay-danger", Obstacle(0.76f, 0.40f, 0.84f, 0.70f)))
+)
+
+val COOP_LEVELS = listOf(
+    COOP_LEVEL.copy(name = "Warm-up", description = "Work together to pass below the first wall and above the second. Reach the green goal.",
+        difficulty = Difficulty.EASY, timeLimitSeconds = 90, movingObstacles = emptyList(),
+        collectibles = emptyList(), checkpoints = emptyList(), hazards = emptyList()),
+    COOP_LEVEL.copy(name = "Relay", description = "Hold the gold switch for 2 seconds to open the gate. Collect both keys, save the checkpoint and dodge the remaining patrol.",
+        difficulty = Difficulty.MEDIUM, hazards = emptyList(),
+        movingObstacles = COOP_LEVEL.movingObstacles.drop(1),
+        pressureSwitch = PressureSwitch(BallPosition(0.20f, 0.68f), Obstacle(0.32f, 0.65f, 0.37f, 1f))),
+    COOP_LEVEL.copy(name = "Neon Challenge", description = "Collect both keys and reach the goal in 100 seconds. Faster patrols and red hazard zones demand careful timing.",
+        difficulty = Difficulty.HARD, timeLimitSeconds = 100,
+        movingObstacles = COOP_LEVEL.movingObstacles.map { it.copy(periodSeconds = it.periodSeconds * 0.7f) },
+        hazards = COOP_LEVEL.hazards + HazardZone("challenge-low", Obstacle(0.43f, 0.85f, 0.58f, 0.95f)))
+)
+
+enum class CoopPhase { CALIBRATING, COUNTDOWN, PLAYING, WON, LOST }
+
+enum class CoopPauseReason(val message: String) {
+    CONNECTION_LOST("Connection restored. Both players must recalibrate before resuming."),
+    CONTROLS_SWAPPED("Controls swapped. Both players must recalibrate for their new axis."),
+    REQUESTED("A player opened pause or changed settings."),
+    BACKGROUND("A player's app left the foreground."),
+    ORIENTATION("A player's screen rotated or needs fresh calibration."),
+    HOST_INPUT("The host's tilt updates stopped. Keep both apps open and check Wi-Fi."),
+    GUEST_INPUT("The guest's tilt updates stopped. Keep both apps open and check Wi-Fi.")
+}
+
+/** Brief gaps freeze simulation; only a sustained gap invalidates calibration. */
+internal fun coopInputPauseReason(now: Long, hostAt: Long, guestAt: Long): CoopPauseReason? = when {
+    now - hostAt > 3_000_000_000L -> CoopPauseReason.HOST_INPUT
+    now - guestAt > 3_000_000_000L -> CoopPauseReason.GUEST_INPUT
+    else -> null
+}
+
+internal fun coopInputsFresh(now: Long, hostAt: Long, guestAt: Long): Boolean =
+    now - hostAt <= 250_000_000L && now - guestAt <= 250_000_000L
+
+internal fun coopRoundDestination(round: CoopRoundState, next: Boolean): Int? {
+    if (round.levelIndex !in COOP_COURSES.indices || round.phase !in listOf(CoopPhase.WON, CoopPhase.LOST)) return null
+    if (next && round.phase != CoopPhase.WON) return null
+    if (round.levelIndex == COOP_PRACTICE_INDEX) return if (next) 0 else COOP_PRACTICE_INDEX
+    return if (next) (round.levelIndex + 1) % COOP_LEVELS.size else round.levelIndex
+}
+
+data class CoopFeedbackEvent(val id: Int, val token: Int, val sound: GameSound)
+
+/** Consume even muted/background events so they cannot play later when sound is enabled. */
+internal fun unseenCoopEvents(events: List<CoopFeedbackEvent>, lastId: Int, token: Int): List<CoopFeedbackEvent> =
+    events.filter { it.id > lastId && it.token == token }
+
+data class CoopRoundState(
+    val token: Int,
+    val phase: CoopPhase = CoopPhase.CALIBRATING,
+    val ball: BallPosition = COOP_LEVEL.start,
+    val remaining: Float = COOP_LEVEL.timeLimitSeconds.toFloat(),
+    val countdown: Float = 3f,
+    val health: Int = MAX_HEALTH,
+    val hits: Int = 0,
+    val hostCalibrated: Boolean = false,
+    val guestCalibrated: Boolean = false,
+    val elapsed: Float = 0f,
+    val collectedIds: Set<String> = emptySet(),
+    val activeCheckpointId: String? = null,
+    val slowdownRemaining: Float = 0f,
+    val damageCooldown: Float = 0f,
+    val events: List<CoopFeedbackEvent> = emptyList(),
+    val levelIndex: Int = 1,
+    val roundId: Int = token,
+    val pauseReason: CoopPauseReason? = null,
+    val switchHold: Float = 0f,
+    val gateOpen: Boolean = false,
+    val practiceStep: Int = 0,
+    val controlsSwapped: Boolean = false,
+    val result: CoopResult? = null
+) {
+    val seconds get() = ceil(remaining.toDouble()).toInt()
+    fun frame(): String = "ROUND $token ${phase.name} ${ball.x} ${ball.y} $remaining $countdown $health $hits ${if (hostCalibrated) 1 else 0} ${if (guestCalibrated) 1 else 0} $elapsed ${collectedIds.sorted().joinToString(",").ifEmpty { "-" }} ${activeCheckpointId ?: "-"} $slowdownRemaining $damageCooldown " +
+        events.joinToString(",") { "${it.id}:${it.token}:${it.sound.name}" }.ifEmpty { "-" } + " $levelIndex $roundId ${pauseReason?.name ?: "-"} $switchHold ${if (gateOpen) 1 else 0} $practiceStep ${if (controlsSwapped) 1 else 0} ${result?.encode() ?: "-"}"
+
+    companion object {
+        fun parse(frame: String): CoopRoundState {
+            val p = frame.split(' ')
+            require(p.size == 25 && p[0] == "ROUND")
+            val levelIndex = p[17].toInt().also { require(it in COOP_COURSES.indices) }
+            val level = COOP_COURSES[levelIndex]
+            val result = p[24].takeUnless { it == "-" }?.let(CoopResult::decode)
+            require(result == null || (p[2] == "WON" && levelIndex in COOP_LEVELS.indices &&
+                result.elapsedSeconds <= level.timeLimitSeconds && result.health == p[7].toInt() && result.hits == p[8].toInt()))
+            require(p[23] in listOf("0", "1"))
+            require(levelIndex != COOP_PRACTICE_INDEX || p[23] == "0")
+            val practiceStep = p[22].toInt().also { require(it in 0..if (levelIndex == COOP_PRACTICE_INDEX) 4 else 0) }
+            val roundId = p[18].toInt().also { require(it > 0 && it <= p[1].toInt()) }
+            fun number(i: Int, max: Float): Float = p[i].toFloat().also { require(it.isFinite() && it in 0f..max) }
+            require(p[9] in listOf("0", "1") && p[10] in listOf("0", "1"))
+            require(p[21] in listOf("0", "1"))
+            val switchHold = number(20, level.pressureSwitch?.holdSeconds ?: 0f)
+            val gateOpen = p[21] == "1"
+            require(!gateOpen || (level.pressureSwitch != null && switchHold == level.pressureSwitch.holdSeconds))
+            val keys = if (p[12] == "-") emptySet() else p[12].split(',').toSet()
+            require(keys.all { id -> level.collectibles.any { it.id == id } })
+            val checkpoint = p[13].takeUnless { it == "-" }
+            require(checkpoint == null || level.checkpoints.any { it.id == checkpoint })
+            val events = if (p[16] == "-") emptyList() else p[16].split(',').map { encoded ->
+                val fields = encoded.split(':')
+                require(fields.size == 3)
+                CoopFeedbackEvent(fields[0].toInt().also { require(it > 0) },
+                    fields[1].toInt().also { require(it > 0) }, GameSound.valueOf(fields[2]))
+            }
+            require(events.size <= 16 && events.zipWithNext().all { (a, b) -> a.id < b.id })
+            return CoopRoundState(
+                p[1].toInt().also { require(it > 0) }, CoopPhase.valueOf(p[2]),
+                BallPosition(number(3, 1f), number(4, 1f)), number(5, level.timeLimitSeconds.toFloat()), number(6, 3f),
+                p[7].toInt().also { require(it in 0..MAX_HEALTH) },
+                p[8].toInt().also { require(it >= 0) }, p[9] == "1", p[10] == "1",
+                number(11, if (levelIndex == COOP_PRACTICE_INDEX) Float.MAX_VALUE else level.timeLimitSeconds + 1f), keys, checkpoint,
+                number(14, WALL_SLOWDOWN_SECONDS), number(15, DAMAGE_COOLDOWN_SECONDS), events, levelIndex, roundId,
+                p[19].takeUnless { it == "-" }?.let(CoopPauseReason::valueOf), switchHold, gateOpen, practiceStep, p[23] == "1", result
+            )
+        }
+    }
+}
+
+/** Only the host runs this simulation. The guest renders its snapshots. */
+internal class CoopRoundEngine(token: Int, private val level: GameLevel = COOP_LEVEL, levelIndex: Int = 1) {
+    private val practice = levelIndex == COOP_PRACTICE_INDEX
+    var state = CoopRoundState(token, ball = level.start, remaining = level.timeLimitSeconds.toFloat(), levelIndex = levelIndex)
+        private set
+    private var touching = false
+    private val wallHits = ArrayDeque<Float>()
+    private var nextEventId = 0
+    private fun emit(sound: GameSound) {
+        state = state.copy(events = (state.events + CoopFeedbackEvent(++nextEventId, state.token, sound)).takeLast(16))
+    }
+
+    fun calibrate(host: Boolean, token: Int) {
+        if (token != state.token || state.phase != CoopPhase.CALIBRATING) return
+        state = if (host) state.copy(hostCalibrated = true) else state.copy(guestCalibrated = true)
+        if (state.hostCalibrated && state.guestCalibrated) {
+            state = state.copy(phase = CoopPhase.COUNTDOWN, countdown = 3f, pauseReason = null)
+            emit(GameSound.COUNTDOWN)
+        }
+    }
+
+    fun suspendRound(reason: CoopPauseReason = CoopPauseReason.REQUESTED) {
+        if (state.phase == CoopPhase.WON || state.phase == CoopPhase.LOST) return
+        state = state.copy(token = state.token + 1, phase = CoopPhase.CALIBRATING,
+            hostCalibrated = false, guestCalibrated = false, countdown = 3f, pauseReason = reason,
+            switchHold = if (state.gateOpen) state.switchHold else 0f)
+        touching = false
+    }
+
+    fun swapControls(token: Int): Boolean {
+        if (token != state.token || practice || state.phase != CoopPhase.CALIBRATING || state.pauseReason == null) return false
+        state = state.copy(controlsSwapped = !state.controlsSwapped)
+        suspendRound(CoopPauseReason.CONTROLS_SWAPPED)
+        return true
+    }
+
+    fun tickPlayerInputs(seconds: Float, host: Float, guest: Float) {
+        if (state.controlsSwapped) tick(seconds, guest, host) else tick(seconds, host, guest)
+    }
+
+    fun tick(seconds: Float, horizontal: Float, vertical: Float) {
+        if (!seconds.isFinite() || !horizontal.isFinite() || !vertical.isFinite()) return
+        val dt = seconds.coerceIn(0f, 0.05f)
+        if (state.phase == CoopPhase.COUNTDOWN) {
+            val previous = ceil(state.countdown.toDouble()).toInt()
+            val left = (state.countdown - dt).coerceAtLeast(0f)
+            state = state.copy(countdown = left, phase = if (left == 0f) CoopPhase.PLAYING else CoopPhase.COUNTDOWN)
+            if (left == 0f) emit(GameSound.GO)
+            else if (ceil(left.toDouble()).toInt() < previous) emit(GameSound.COUNTDOWN)
+            return
+        }
+        if (state.phase != CoopPhase.PLAYING) return
+        // Combine the independently controlled axes, then cap diagonal speed.
+        val x = if (practice && state.practiceStep == 1) 0f else horizontal.coerceIn(-1.35f, 1.35f)
+        val y = if (practice && state.practiceStep == 0) 0f else vertical.coerceIn(-1.35f, 1.35f)
+        val strength = maxOf(abs(x), abs(y), 0.0001f)
+        val scale = maxOf(1f, sqrt(x * x + y * y) / strength)
+        // Small steps also catch moving walls sweeping across a stationary ball.
+        val steps = ceil((dt / 0.005f).toDouble()).toInt().coerceAtLeast(1)
+        repeat(steps) { if (state.phase == CoopPhase.PLAYING) step(dt / steps, TiltInput(x / scale, y / scale)) }
+        if (state.phase == CoopPhase.WON && state.result == null) state = state.copy(result = calculateCoopResult(state))
+    }
+
+    private fun step(dt: Float, input: TiltInput) {
+        val previousMoving = movingObstaclesAt(level, state.elapsed)
+        state = state.copy(elapsed = state.elapsed + dt, remaining = (state.remaining - dt).coerceAtLeast(0f),
+            slowdownRemaining = (state.slowdownRemaining - dt).coerceAtLeast(0f),
+            damageCooldown = (state.damageCooldown - dt).coerceAtLeast(0f))
+        val moving = movingObstaclesAt(level, state.elapsed)
+        val swept = previousMoving.zip(moving) { a, b -> Obstacle(minOf(a.left, b.left), minOf(a.top, b.top), maxOf(a.right, b.right), maxOf(a.bottom, b.bottom)) }
+        val speed = TILT_SPEED_PER_SECOND * if (state.slowdownRemaining > 0f) WALL_SLOWDOWN_MULTIPLIER else 1f
+        val delta = tiltDisplacement(input, speed, dt, COOP_ASPECT)
+        val movingContact = ballIntersectsAnyObstacle(state.ball, swept, COOP_ASPECT) ||
+            movementIntersectsAnyObstacle(state.ball, delta.x, delta.y, swept, COOP_ASPECT)
+        if (movingContact) {
+            damageAndRespawn()
+        } else {
+            val gate = level.pressureSwitch?.gate?.takeUnless { state.gateOpen }
+            val move = tryMoveBall(state.ball, delta.x, delta.y, level.obstacles + moving + listOfNotNull(gate), COOP_ASPECT)
+            val hazards = level.hazards.map { it.bounds }
+            if (ballIntersectsAnyObstacle(move.position, hazards, COOP_ASPECT)) {
+                damageAndRespawn()
+            } else {
+                state = state.copy(ball = move.position)
+                level.pressureSwitch?.let { plate ->
+                    if (!state.gateOpen && (!practice || state.practiceStep >= 3)) {
+                        // Require the whole ball on the plate, using the same aspect ratio as rendering.
+                        val dx = (state.ball.x - plate.position.x) * COOP_ASPECT
+                        val dy = state.ball.y - plate.position.y
+                        val inside = sqrt(dx * dx + dy * dy) <= plate.radius - BALL_RADIUS
+                        val hold = if (inside) (state.switchHold + dt).coerceAtMost(plate.holdSeconds) else 0f
+                        state = state.copy(switchHold = hold, gateOpen = hold >= plate.holdSeconds)
+                    }
+                }
+                if (practice) {
+                    val target = PRACTICE_TARGETS.getOrNull(state.practiceStep)
+                    if (target != null) {
+                        val dx = (state.ball.x - target.x) * COOP_ASPECT
+                        val dy = state.ball.y - target.y
+                        if (sqrt(dx * dx + dy * dy) < 0.06f) {
+                            // Center each completed target so the following single-axis
+                            // lesson cannot become unreachable due to lateral drift.
+                            state = state.copy(ball = target, practiceStep = state.practiceStep + 1)
+                            emit(GameSound.KEY)
+                        }
+                    } else if (state.practiceStep == 3 && state.gateOpen) {
+                        state = state.copy(practiceStep = 4)
+                        emit(GameSound.GOAL_UNLOCKED)
+                    }
+                }
+                if (move.collided && !touching) {
+                    while (wallHits.isNotEmpty() && state.elapsed - wallHits.first() > RAPID_WALL_HIT_WINDOW_SECONDS) wallHits.removeFirst()
+                    wallHits.addLast(state.elapsed)
+                    state = state.copy(hits = state.hits + 1)
+                    emit(GameSound.COLLISION)
+                    if (!practice && wallHits.size >= RAPID_WALL_HIT_THRESHOLD) {
+                        state = state.copy(slowdownRemaining = WALL_SLOWDOWN_SECONDS)
+                        wallHits.clear()
+                        emit(GameSound.SLOWDOWN)
+                    }
+                }
+                touching = move.collided
+                val checkpoint = checkpointAt(state.ball, level, COOP_ASPECT)
+                val unlockedBefore = isGoalUnlocked(level, state.collectedIds)
+                if (checkpoint != null && checkpoint.id != state.activeCheckpointId) emit(GameSound.CHECKPOINT)
+                if ((collectibleIdsAt(state.ball, level, COOP_ASPECT) - state.collectedIds).isNotEmpty()) emit(GameSound.KEY)
+                state = state.copy(collectedIds = state.collectedIds + collectibleIdsAt(state.ball, level, COOP_ASPECT),
+                    activeCheckpointId = checkpoint?.id ?: state.activeCheckpointId)
+                if (!unlockedBefore && isGoalUnlocked(level, state.collectedIds)) emit(GameSound.GOAL_UNLOCKED)
+                if ((!practice || state.practiceStep == 4) && isGoalUnlocked(level, state.collectedIds) && isInsideGoal(state.ball, level.goal, COOP_ASPECT)) {
+                    state = state.copy(phase = CoopPhase.WON)
+                    emit(GameSound.COMPLETE)
+                }
+            }
+        }
+        if (!practice && state.remaining == 0f && state.phase == CoopPhase.PLAYING) {
+            state = state.copy(phase = CoopPhase.LOST)
+            emit(GameSound.GAME_OVER)
+        }
+    }
+
+    private fun damageAndRespawn() {
+        if (practice) return
+        if (!state.gateOpen) state = state.copy(switchHold = 0f)
+        val respawn = level.checkpoints.firstOrNull { it.id == state.activeCheckpointId }?.position ?: level.start
+        // Immunity prevents repeated damage, not respawning or physical contact handling.
+        if (state.damageCooldown > 0f) {
+            state = state.copy(ball = respawn)
+            touching = false
+            return
+        }
+        val health = (state.health - 1).coerceAtLeast(0)
+        state = state.copy(ball = respawn, health = health, hits = state.hits + 1,
+            phase = if (health == 0) CoopPhase.LOST else CoopPhase.PLAYING,
+            damageCooldown = DAMAGE_COOLDOWN_SECONDS, slowdownRemaining = 0f)
+        touching = false
+        wallHits.clear()
+        emit(if (health == 0) GameSound.GAME_OVER else GameSound.DAMAGE)
+    }
+}
