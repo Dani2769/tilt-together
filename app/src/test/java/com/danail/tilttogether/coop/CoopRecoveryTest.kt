@@ -60,8 +60,8 @@ class CoopRecoveryTest {
         val room = await(host) { it.status == CoopStatus.WAITING }
         val socket = Socket(room.address, room.port).apply { soTimeout = 2000 }
         val writer = socket.getOutputStream().bufferedWriter()
-        writer.write("TILT_LOBBY 11 ${room.roomCode} ${UUID.randomUUID()}\n"); writer.flush()
-        assertEquals("WELCOME 11", socket.getInputStream().bufferedReader().readLine())
+        writer.write("TILT_LOBBY $COOP_PROTOCOL_VERSION ${room.roomCode} ${UUID.randomUUID()}\n"); writer.flush()
+        assertEquals("WELCOME $COOP_PROTOCOL_VERSION", socket.getInputStream().bufferedReader().readLine())
         await(host) { it.status == CoopStatus.CONNECTED }
         host.setReady(true)
         writer.write("READY ${host.state.value.selectionRevision} 1\n"); writer.flush()

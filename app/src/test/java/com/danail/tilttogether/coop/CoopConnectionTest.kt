@@ -289,6 +289,23 @@ class CoopConnectionTest {
         awaitState(host) { it.status == CoopStatus.CONNECTED }
     }
 
+    @Test fun splitClueSelectionAndRoundIdSynchronize() {
+        CoopConnection().use { host -> CoopConnection().use { guest ->
+            host.host("127.0.0.1")
+            connect(host, guest)
+            host.selectLevel(COOP_SPLIT_CLUE_INDEX)
+            awaitState(guest) { it.selectedLevelIndex == COOP_SPLIT_CLUE_INDEX }
+            host.setReady(true)
+            guest.setReady(true)
+            awaitState(host) { it.hostReady && it.guestReady }
+            host.startGame()
+            val guestRound = awaitState(guest) { it.round?.levelIndex == COOP_SPLIT_CLUE_INDEX }.round!!
+            assertEquals(host.state.value.round!!.roundId, guestRound.roundId)
+            assertEquals(COOP_SPLIT_CLUE.start, guestRound.ball)
+            assertEquals(0f, guestRound.remaining, 0f)
+        } }
+    }
+
     @Test fun twoPlayersSynchronizeReadyAndCanUnready() {
         CoopConnection().use { host -> CoopConnection().use { guest ->
             host.host("127.0.0.1")

@@ -53,6 +53,8 @@ fun CoopGameScreen(connection: CoopConnection, role: CoopRole, round: CoopRoundS
                    onLeave: () -> Unit) {
     val level = COOP_COURSES[round.levelIndex]
     val practice = round.levelIndex == COOP_PRACTICE_INDEX
+    val splitClue = round.levelIndex == COOP_SPLIT_CLUE_INDEX
+    val clue = if (splitClue) remember(round.roundId, role) { splitCluePuzzle(round.roundId).clueFor(role) } else null
     val horizontalControl = (role == CoopRole.HOST) != round.controlsSwapped
     val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
     val rotation = rememberTiltDisplayRotation()
@@ -206,11 +208,18 @@ fun CoopGameScreen(connection: CoopConnection, role: CoopRole, round: CoopRoundS
     Column(Modifier.fillMaxSize().background(Color(0xFF09051B)).safeDrawingPadding().padding(8.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween) {
-            Text(if (practice) "PRACTICE • No timer • No health loss" else "L${round.levelIndex + 1}  ${formatTime(round.seconds)}   Health ${round.health}   Keys ${round.collectedIds.size}/${level.collectibles.size}   Hits ${round.hits}", color = Color.White)
+            Text(when {
+                practice -> "PRACTICE • No timer • No health loss"
+                splitClue -> "SPLIT CLUE • Hearts ${round.health} • Keys ${round.collectedIds.size}/2"
+                else -> "L${round.levelIndex + 1}  ${formatTime(round.seconds)}   Health ${round.health}   Keys ${round.collectedIds.size}/${level.collectibles.size}   Hits ${round.hits}"
+            }, color = Color.White)
             TextButton(onClick = askLeave) { Text("Leave") }
         }
         if (practice) Text(practiceInstruction(round.practiceStep), color = Color.Cyan,
             style = MaterialTheme.typography.bodyMedium)
+        if (landscape && clue != null && round.phase in listOf(CoopPhase.COUNTDOWN, CoopPhase.PLAYING)) {
+            Text("Your clue: $clue", color = Color.Cyan, style = MaterialTheme.typography.bodyMedium)
+        }
         if (!landscape) {
             Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()),
                 horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
@@ -246,8 +255,13 @@ fun CoopGameScreen(connection: CoopConnection, role: CoopRole, round: CoopRoundS
                                 }
                                 if (practice) Text("Practice uses fixed control roles.", color = Color.White)
                             }
-                            Text(if (practice) "Practice together" else "${round.levelIndex + 1}/${COOP_LEVELS.size} • ${level.name} • ${level.difficulty.name}", color = Color.Cyan)
+                            Text(when {
+                                practice -> "Practice together"
+                                splitClue -> "Bonus • Split Clue"
+                                else -> "${round.levelIndex + 1}/${COOP_LEVELS.size} • ${level.name} • ${level.difficulty.name}"
+                            }, color = Color.Cyan)
                             Text(level.description, color = Color.White)
+                            if (clue != null) Text("Your clue: $clue", color = Color.Cyan)
                             Text(if (horizontalControl) "You steer LEFT / RIGHT" else "You steer UP / DOWN",
                                 style = MaterialTheme.typography.titleLarge, color = Color.Cyan)
                             CoopSensitivitySelector(sensitivity, enabled = !awaitingCalibrationReset,
@@ -264,7 +278,8 @@ fun CoopGameScreen(connection: CoopConnection, role: CoopRole, round: CoopRoundS
                             Text("Both must calibrate. Then a three-second countdown resumes play.", color = Color.White)
                             CoopAudioSettings(playerSettings, onPlayerSettingsChange,
                                 onPreview = { if (playerSettings.soundEnabled) audio.play(GameSound.KEY, playerSettings.soundVolume) })
-                            if (level.collectibles.isNotEmpty()) Text("Yellow keys unlock the goal. Cyan patrols and red zones cost a heart. Checkpoints save your respawn spot.", color = Color.White)
+                            if (splitClue) Text("A key won't be collected out of order. Both keys unlock the goal.", color = Color.White)
+                            else if (level.collectibles.isNotEmpty()) Text("Yellow keys unlock the goal. Cyan patrols and red zones cost a heart. Checkpoints save your respawn spot.", color = Color.White)
                             if (!practice) Text("Three rapid wall hits slow the ball for 1.5 seconds; purple means slowed.", color = Color.White)
                         }
                         CoopPhase.COUNTDOWN -> {
@@ -275,7 +290,12 @@ fun CoopGameScreen(connection: CoopConnection, role: CoopRole, round: CoopRoundS
                         CoopPhase.WON, CoopPhase.LOST -> {
                             Text(if (round.phase == CoopPhase.WON) "Goal reached together!" else if (round.health == 0) "Out of hearts!" else "Time's up!",
                                 style = MaterialTheme.typography.headlineSmall, color = Color.Cyan)
-                            Text(if (practice) "Practice complete! Ready for the main courses?" else "${round.hits} hits • ${formatTime(round.seconds)} remaining", color = Color.White)
+                            Text(when {
+                                practice -> "Practice complete! Ready for the main courses?"
+                                splitClue && round.phase == CoopPhase.WON -> "You solved Split Clue together."
+                                splitClue -> "Share your clues and try another round."
+                                else -> "${round.hits} hits • ${formatTime(round.seconds)} remaining"
+                            }, color = Color.White)
                             round.result?.let { result ->
                                 Text("TEAM SCORE ${result.score} • ${"★".repeat(result.stars)}${"☆".repeat(3 - result.stars)}",
                                     style = MaterialTheme.typography.titleLarge, color = Color.Yellow)
@@ -291,10 +311,12 @@ fun CoopGameScreen(connection: CoopConnection, role: CoopRole, round: CoopRoundS
                             val lastLevel = round.levelIndex == COOP_LEVELS.lastIndex
                             if (round.phase == CoopPhase.WON && lastLevel) Text("Final course complete!", color = Color.White)
                             if (role == CoopRole.HOST) {
-                                if (round.phase == CoopPhase.WON) Button(onClick = connection::nextGame) {
+                                if (round.phase == CoopPhase.WON && !splitClue) Button(onClick = connection::nextGame) {
                                     Text(if (practice) "Start Level 1" else if (lastLevel) "Play from Level 1" else "Next Level")
                                 }
-                                Button(onClick = connection::retryGame) { Text("Retry") }
+                                Button(onClick = connection::retryGame) {
+                                    Text(if (splitClue && round.phase == CoopPhase.WON) "Play again" else "Retry")
+                                }
                                 TextButton(onClick = connection::returnToRoom) { Text("Back to Room") }
                             } else Text("Waiting for the host to choose the next round or return to the room.", color = Color.White)
                         }

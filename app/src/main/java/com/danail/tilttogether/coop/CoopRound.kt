@@ -92,6 +92,7 @@ internal fun coopRoundDestination(round: CoopRoundState, next: Boolean): Int? {
     if (round.levelIndex !in COOP_COURSES.indices || round.phase !in listOf(CoopPhase.WON, CoopPhase.LOST)) return null
     if (next && round.phase != CoopPhase.WON) return null
     if (round.levelIndex == COOP_PRACTICE_INDEX) return if (next) 0 else COOP_PRACTICE_INDEX
+    if (round.levelIndex == COOP_SPLIT_CLUE_INDEX) return if (next) null else COOP_SPLIT_CLUE_INDEX
     return if (next) (round.levelIndex + 1) % COOP_LEVELS.size else round.levelIndex
 }
 
@@ -151,6 +152,9 @@ data class CoopRoundState(
             require(!gateOpen || (level.pressureSwitch != null && switchHold == level.pressureSwitch.holdSeconds))
             val keys = if (p[12] == "-") emptySet() else p[12].split(',').toSet()
             require(keys.all { id -> level.collectibles.any { it.id == id } })
+            if (levelIndex == COOP_SPLIT_CLUE_INDEX && keys.isNotEmpty()) {
+                require(splitCluePuzzle(roundId).firstKey.keyId in keys)
+            }
             val checkpoint = p[13].takeUnless { it == "-" }
             require(checkpoint == null || level.checkpoints.any { it.id == checkpoint })
             val events = if (p[16] == "-") emptyList() else p[16].split(',').map { encoded ->
@@ -165,7 +169,7 @@ data class CoopRoundState(
                 BallPosition(number(3, 1f), number(4, 1f)), number(5, level.timeLimitSeconds.toFloat()), number(6, 3f),
                 p[7].toInt().also { require(it in 0..MAX_HEALTH) },
                 p[8].toInt().also { require(it >= 0) }, p[9] == "1", p[10] == "1",
-                number(11, if (levelIndex == COOP_PRACTICE_INDEX) Float.MAX_VALUE else level.timeLimitSeconds + 1f), keys, checkpoint,
+                number(11, if (level.timeLimitSeconds == 0) Float.MAX_VALUE else level.timeLimitSeconds + 1f), keys, checkpoint,
                 number(14, WALL_SLOWDOWN_SECONDS), number(15, DAMAGE_COOLDOWN_SECONDS), events, levelIndex, roundId,
                 p[19].takeUnless { it == "-" }?.let(CoopPauseReason::valueOf), switchHold, gateOpen, practiceStep, p[23] == "1", result
             )
@@ -176,6 +180,8 @@ data class CoopRoundState(
 /** Only the host runs this simulation. The guest renders its snapshots. */
 internal class CoopRoundEngine(token: Int, private val level: GameLevel = COOP_LEVEL, levelIndex: Int = 1) {
     private val practice = levelIndex == COOP_PRACTICE_INDEX
+    private val splitClue = if (levelIndex == COOP_SPLIT_CLUE_INDEX) splitCluePuzzle(token) else null
+    private val hazards = level.hazards.map { it.bounds } + listOfNotNull(splitClue?.trap)
     var state = CoopRoundState(token, ball = level.start, remaining = level.timeLimitSeconds.toFloat(), levelIndex = levelIndex)
         private set
     private var touching = false
@@ -252,7 +258,6 @@ internal class CoopRoundEngine(token: Int, private val level: GameLevel = COOP_L
         } else {
             val gate = level.pressureSwitch?.gate?.takeUnless { state.gateOpen }
             val move = tryMoveBall(state.ball, delta.x, delta.y, level.obstacles + moving + listOfNotNull(gate), COOP_ASPECT)
-            val hazards = level.hazards.map { it.bounds }
             if (ballIntersectsAnyObstacle(move.position, hazards, COOP_ASPECT)) {
                 damageAndRespawn()
             } else {
@@ -298,8 +303,11 @@ internal class CoopRoundEngine(token: Int, private val level: GameLevel = COOP_L
                 val checkpoint = checkpointAt(state.ball, level, COOP_ASPECT)
                 val unlockedBefore = isGoalUnlocked(level, state.collectedIds)
                 if (checkpoint != null && checkpoint.id != state.activeCheckpointId) emit(GameSound.CHECKPOINT)
-                if ((collectibleIdsAt(state.ball, level, COOP_ASPECT) - state.collectedIds).isNotEmpty()) emit(GameSound.KEY)
-                state = state.copy(collectedIds = state.collectedIds + collectibleIdsAt(state.ball, level, COOP_ASPECT),
+                val touchedKeys = collectibleIdsAt(state.ball, level, COOP_ASPECT)
+                val newKeys = if (splitClue == null) touchedKeys - state.collectedIds else
+                    setOfNotNull(splitClue.availableKeyId(state.collectedIds)?.takeIf { it in touchedKeys })
+                if (newKeys.isNotEmpty()) emit(GameSound.KEY)
+                state = state.copy(collectedIds = state.collectedIds + newKeys,
                     activeCheckpointId = checkpoint?.id ?: state.activeCheckpointId)
                 if (!unlockedBefore && isGoalUnlocked(level, state.collectedIds)) emit(GameSound.GOAL_UNLOCKED)
                 if ((!practice || state.practiceStep == 4) && isGoalUnlocked(level, state.collectedIds) && isInsideGoal(state.ball, level.goal, COOP_ASPECT)) {
@@ -308,7 +316,7 @@ internal class CoopRoundEngine(token: Int, private val level: GameLevel = COOP_L
                 }
             }
         }
-        if (!practice && state.remaining == 0f && state.phase == CoopPhase.PLAYING) {
+        if (level.timeLimitSeconds > 0 && state.remaining == 0f && state.phase == CoopPhase.PLAYING) {
             state = state.copy(phase = CoopPhase.LOST)
             emit(GameSound.GAME_OVER)
         }

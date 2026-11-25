@@ -14,9 +14,10 @@ val COOP_PRACTICE = GameLevel(
     pressureSwitch = PressureSwitch(BallPosition(0.60f, 0.68f), Obstacle(0.72f, 0.55f, 0.76f, 0.85f))
 )
 
-// Practice is selectable but never part of the campaign's Next Level cycle.
-val COOP_COURSES = COOP_LEVELS + COOP_PRACTICE
+// Optional courses are selectable but not part of the campaign's Next Level cycle.
+val COOP_COURSES = COOP_LEVELS + listOf(COOP_PRACTICE, COOP_SPLIT_CLUE)
 val COOP_PRACTICE_INDEX = COOP_LEVELS.size
+val COOP_SPLIT_CLUE_INDEX = COOP_PRACTICE_INDEX + 1
 internal val PRACTICE_TARGETS = listOf(
     BallPosition(0.38f, 0.30f), BallPosition(0.38f, 0.65f), BallPosition(0.58f, 0.45f)
 )

@@ -177,11 +177,20 @@ fun CoopLobbyScreen(
                     if (lobby.status in listOf(CoopStatus.WAITING, CoopStatus.CONNECTED)) {
                         val selected = COOP_COURSES[lobby.selectedLevelIndex]
                         val practice = lobby.selectedLevelIndex == COOP_PRACTICE_INDEX
-                        Text(if (practice) "PRACTICE TOGETHER" else "LEVEL ${lobby.selectedLevelIndex + 1} OF ${COOP_LEVELS.size} • ${selected.name}", color = Color.Cyan,
+                        val splitClue = lobby.selectedLevelIndex == COOP_SPLIT_CLUE_INDEX
+                        Text(when {
+                            practice -> "PRACTICE TOGETHER"
+                            splitClue -> "BONUS • ${selected.name}"
+                            else -> "LEVEL ${lobby.selectedLevelIndex + 1} OF ${COOP_LEVELS.size} • ${selected.name}"
+                        }, color = Color.Cyan,
                             style = MaterialTheme.typography.titleLarge)
-                        Text(if (practice) "Guided • No timer • No health loss" else "${selected.difficulty.name} • ${selected.timeLimitSeconds}s", color = Color.White)
+                        Text(when {
+                            practice -> "Guided • No timer • No health loss"
+                            splitClue -> "Different clues on each screen • No timer"
+                            else -> "${selected.difficulty.name} • ${selected.timeLimitSeconds}s"
+                        }, color = Color.White)
                         Text(selected.description, color = Color.White)
-                        if (!practice) {
+                        if (lobby.selectedLevelIndex in COOP_LEVELS.indices) {
                             val record = records.load(lobby.selectedLevelIndex)
                             Text(if (record == null) "No team record on this device yet." else
                                 "Local team bests • Score ${record.bestScore} • ${record.bestStars}/3 stars\n" +
@@ -196,6 +205,8 @@ fun CoopLobbyScreen(
                                     onClick = { connection.selectLevel(index) },
                                     label = { Text("${index + 1}. ${level.name}") })
                             }
+                            FilterChip(selected = splitClue, onClick = { connection.selectLevel(COOP_SPLIT_CLUE_INDEX) },
+                                label = { Text("Bonus: Split Clue") })
                             Text("Changing the level clears both Ready states.", color = Color(0xFFB8B2D8))
                         } else Text("The host selects the level. Ready when you agree to this course.", color = Color(0xFFB8B2D8))
                     }
@@ -219,7 +230,7 @@ fun CoopLobbyScreen(
                 Text(if (role == CoopRole.HOST) "CLOSE ROOM" else "DISCONNECT")
             }
         }
-        Text("Three co-op courses: Warm-up, Relay and Neon Challenge. Host steers left/right; guest steers up/down. Calibrate in landscape before each round.", color = Color(0xFFFFE45E))
+        Text("Play three campaign courses, practice together, or try the Split Clue bonus. Host starts on left/right; guest starts on up/down. Calibrate in landscape before each round.", color = Color(0xFFFFE45E))
         Text("Can't connect? Check Wi-Fi and the host's details. Guest/public Wi-Fi may block connections between phones.",
             style = MaterialTheme.typography.bodySmall, color = Color(0xFFB8B2D8))
     }
