@@ -16,6 +16,21 @@ class TiltRegressionTest {
         assertEquals(TiltInput(0f, 0f), processTilt(0f, angleDelta(-179f, 179f)).input)
     }
 
+    @Test fun eachCoopAxisMatchesSoloAndIgnoresTiltOnTheOtherAxis() {
+        for (angle in listOf(-30f, -10f, -3f, -2f, 0f, 2f, 3f, 10f, 30f)) {
+            for (wasActive in listOf(false, true)) {
+                val horizontal = processSingleAxisTilt(22f, angle, true, wasActive)
+                val soloHorizontal = processTilt(0f, angle, horizontalWasActive = wasActive)
+                val vertical = processSingleAxisTilt(angle, -22f, false, wasActive)
+                val soloVertical = processTilt(angle, 0f, verticalWasActive = wasActive)
+                assertEquals(soloHorizontal.input.x, horizontal.value, 0.00001f)
+                assertEquals(soloHorizontal.horizontalActive, horizontal.active)
+                assertEquals(soloVertical.input.y, vertical.value, 0.00001f)
+                assertEquals(soloVertical.verticalActive, vertical.active)
+            }
+        }
+    }
+
     @Test fun equalTiltTravelsEqualPixelDistancesInBothOrientations() {
         for ((width, height) in listOf(1600f to 720f, 720f to 1600f, 800f to 800f)) {
             for (sensitivity in Sensitivity.entries) {

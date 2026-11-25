@@ -11,10 +11,12 @@ import com.danail.tilttogether.game.Sensitivity
 import com.danail.tilttogether.game.formatTime
 import com.danail.tilttogether.game.isGoalUnlocked
 import com.danail.tilttogether.game.obstaclesAt
+import com.danail.tilttogether.input.NeutralTilt
+import com.danail.tilttogether.input.TiltCalibration
 import com.danail.tilttogether.input.TiltSensorEffect
 import com.danail.tilttogether.input.angleDelta
-import com.danail.tilttogether.input.processTilt
-import com.danail.tilttogether.input.stableCalibrationAngle
+import com.danail.tilttogether.input.processSingleAxisTilt
+import com.danail.tilttogether.input.rememberTiltDisplayRotation
 
 import android.app.Activity
 import android.content.res.Configuration
@@ -53,7 +55,7 @@ fun CoopGameScreen(connection: CoopConnection, role: CoopRole, round: CoopRoundS
     val practice = round.levelIndex == COOP_PRACTICE_INDEX
     val horizontalControl = (role == CoopRole.HOST) != round.controlsSwapped
     val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
-    val rotation = LocalContext.current.display?.rotation ?: 0
+    val rotation = rememberTiltDisplayRotation()
     val activity = LocalContext.current as Activity
     val records = remember { CoopRecordsRepository(activity.applicationContext) }
     val previousBestScore = rememberSaveable(round.roundId) { records.load(round.levelIndex)?.bestScore ?: -1 }
@@ -69,14 +71,13 @@ fun CoopGameScreen(connection: CoopConnection, role: CoopRole, round: CoopRoundS
     val currentRound by rememberUpdatedState(round)
     var leaveDialog by remember { mutableStateOf(false) }
     var sensorAvailable by remember { mutableStateOf(false) }
-    var neutral by remember(round.token, rotation) { mutableStateOf<Pair<Float, Float>?>(null) }
+    var neutral by remember(round.token, rotation) { mutableStateOf<NeutralTilt?>(null) }
     var collecting by remember(round.token, rotation) { mutableStateOf(false) }
-    val pitches = remember(round.token, rotation) { mutableListOf<Float>() }
-    val rolls = remember(round.token, rotation) { mutableListOf<Float>() }
+    val calibration = remember(round.token, rotation) { TiltCalibration() }
     var input by remember(round.token, rotation) { mutableFloatStateOf(0f) }
-    var horizontalActive by remember(round.token, rotation) { mutableStateOf(false) }
-    var verticalActive by remember(round.token, rotation) { mutableStateOf(false) }
-    var calibrationMessage by remember(round.token, rotation) { mutableStateOf("Hold the phone comfortably and keep it still.") }
+    var sampleVersion by remember(round.token, rotation) { mutableLongStateOf(0L) }
+    var axisActive by remember(round.token, rotation) { mutableStateOf(false) }
+    var calibrationMessage by remember(round.token, rotation) { mutableStateOf("Hold your device comfortably and keep it still.") }
     var awaitingCalibrationReset by remember(round.token) { mutableStateOf(false) }
 
     DisposableEffect(audio) {
@@ -94,13 +95,19 @@ fun CoopGameScreen(connection: CoopConnection, role: CoopRole, round: CoopRoundS
         }
     }
 
-    fun changeSensitivity(selected: Sensitivity) {
-        if (selected == sensitivity || awaitingCalibrationReset) return
-        // Stop local calibration/input immediately, including while the guest waits for the host's acknowledgment.
+    fun resetLocalControls() {
         collecting = false
         neutral = null
         input = 0f
-        pitches.clear(); rolls.clear()
+        axisActive = false
+        calibrationMessage = "Hold your device comfortably and keep it still."
+    }
+    val currentResetLocalControls by rememberUpdatedState<() -> Unit> { resetLocalControls() }
+
+    fun changeSensitivity(selected: Sensitivity) {
+        if (selected == sensitivity || awaitingCalibrationReset) return
+        // Stop local calibration/input even before the guest gets the new round token.
+        resetLocalControls()
         awaitingCalibrationReset = true
         connection.suspendRound(round.token)
         onSensitivityChange(selected)
@@ -111,6 +118,7 @@ fun CoopGameScreen(connection: CoopConnection, role: CoopRole, round: CoopRoundS
             if (event == Lifecycle.Event.ON_RESUME) foreground = true
             if (event == Lifecycle.Event.ON_PAUSE) {
                 foreground = false
+                currentResetLocalControls()
                 connection.suspendRound(currentRound.token, CoopPauseReason.BACKGROUND)
             }
         }
@@ -135,42 +143,56 @@ fun CoopGameScreen(connection: CoopConnection, role: CoopRole, round: CoopRoundS
         if (!landscape || (wasCalibrated && neutral == null))
             connection.suspendRound(round.token, CoopPauseReason.ORIENTATION)
     }
-    LaunchedEffect(round.token, landscape, foreground, neutral) {
+    LaunchedEffect(round.token, rotation, landscape, foreground, collecting, awaitingCalibrationReset) {
+        if (!collecting || !landscape || !foreground || awaitingCalibrationReset) return@LaunchedEffect
+        val result = calibration.calibrate(onWaiting = {
+            calibrationMessage = "Waiting for a steady hold. Keep your device still."
+        })
+        // The connection also rejects a result if the host has already changed tokens.
+        if (!collecting || !foreground || awaitingCalibrationReset || currentRound.token != round.token ||
+            currentRound.phase != CoopPhase.CALIBRATING || (view.display?.rotation ?: 0) != rotation
+        ) return@LaunchedEffect
+        collecting = false
+        if (result == null) {
+            calibrationMessage = "Could not get steady readings. Hold still and try again."
+            return@LaunchedEffect
+        }
+        neutral = result
+        input = 0f
+        axisActive = false
+        calibrationMessage = "Calibrated. Waiting for your partner…"
+        connection.calibrated(round.token)
+    }
+    LaunchedEffect(round.token, rotation, landscape, foreground, neutral) {
         if (landscape && foreground && neutral != null) {
-            while (true) {
-                connection.input(round.token, input)
+            var sentVersion = sampleVersion
+            while (foreground && neutral != null && currentRound.token == round.token &&
+                (view.display?.rotation ?: 0) == rotation
+            ) {
+                // A stalled sensor must not keep replaying its last command as fresh input.
+                val version = sampleVersion
+                if (version != sentVersion) {
+                    connection.input(round.token, input)
+                    sentVersion = version
+                }
                 delay(33)
             }
         }
     }
     if (landscape && foreground) TiltSensorEffect(
         onAvailabilityChanged = { sensorAvailable = it },
-        onCalibrationReading = { pitch, roll ->
-            if (collecting && pitch.isFinite() && roll.isFinite()) {
-                pitches += pitch; rolls += roll
-                if (pitches.size > 30) { pitches.removeAt(0); rolls.removeAt(0) }
-                if (pitches.size >= 30) {
-                    val p = stableCalibrationAngle(pitches)
-                    val r = stableCalibrationAngle(rolls)
-                    if (p != null && r != null) {
-                        neutral = p to r
-                        collecting = false
-                        input = 0f
-                        connection.calibrated(round.token)
-                    } else calibrationMessage = "Keep still for a moment…"
-                }
+        onCalibrationReading = { pitch, roll, filteredPitch, filteredRoll ->
+            if (collecting && foreground && (view.display?.rotation ?: 0) == rotation) {
+                calibration.record(pitch, roll, filteredPitch, filteredRoll)
             }
         },
         onReading = { pitch, roll ->
             neutral?.let { (p, r) ->
-                // Discard the other player's axis before normalization.
-                val processed = processTilt(
-                    if (!horizontalControl) angleDelta(pitch, p) else 0f,
-                    if (horizontalControl) angleDelta(roll, r) else 0f,
-                    horizontalActive, verticalActive)
-                horizontalActive = processed.horizontalActive
-                verticalActive = processed.verticalActive
-                input = (if (horizontalControl) processed.input.x else processed.input.y) * sensitivity.speedMultiplier
+                val processed = processSingleAxisTilt(
+                    angleDelta(pitch, p), angleDelta(roll, r), horizontalControl, axisActive)
+                axisActive = processed.active
+                input = processed.value * sensitivity.speedMultiplier
+                sampleVersion++
             }
         }
     )
@@ -234,11 +256,11 @@ fun CoopGameScreen(connection: CoopConnection, role: CoopRole, round: CoopRoundS
                             val calibrated = if (role == CoopRole.HOST) round.hostCalibrated else round.guestCalibrated
                             Text(if (awaitingCalibrationReset) "Waiting for the shared calibration reset…"
                                 else if (calibrated) "Calibrated. Waiting for your partner…" else calibrationMessage, color = Color.White)
-                            if (!sensorAvailable) Text("A rotation sensor is required. Check the emulator's virtual sensors or use a phone.", color = Color.Yellow)
+                            if (!sensorAvailable) Text("Tilt input is unavailable. Use a device with a rotation sensor.", color = Color.Yellow)
                             if (!calibrated) Button(onClick = {
-                                pitches.clear(); rolls.clear(); collecting = true
+                                collecting = true
                                 calibrationMessage = "Calibrating… keep still."
-                            }, enabled = sensorAvailable && !collecting && foreground && !awaitingCalibrationReset) { Text(if (collecting) "Calibrating…" else "Calibrate") }
+                            }, enabled = sensorAvailable && !collecting && neutral == null && foreground && !awaitingCalibrationReset) { Text(if (collecting) "Calibrating…" else "Calibrate") }
                             Text("Both must calibrate. Then a three-second countdown resumes play.", color = Color.White)
                             CoopAudioSettings(playerSettings, onPlayerSettingsChange,
                                 onPreview = { if (playerSettings.soundEnabled) audio.play(GameSound.KEY, playerSettings.soundVolume) })

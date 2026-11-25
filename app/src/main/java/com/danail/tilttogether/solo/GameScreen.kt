@@ -36,10 +36,11 @@ import com.danail.tilttogether.game.takeDamage
 import com.danail.tilttogether.game.tickRound
 import com.danail.tilttogether.game.tryMoveBall
 import com.danail.tilttogether.input.TILT_SPEED_PER_SECOND
+import com.danail.tilttogether.input.TiltCalibration
 import com.danail.tilttogether.input.TiltSensorEffect
 import com.danail.tilttogether.input.angleDelta
 import com.danail.tilttogether.input.processTilt
-import com.danail.tilttogether.input.stableCalibrationAngle
+import com.danail.tilttogether.input.rememberTiltDisplayRotation
 import com.danail.tilttogether.input.tiltDisplacement
 
 import android.view.HapticFeedbackConstants
@@ -179,8 +180,8 @@ fun GameScreen(
     fun playSound(sound: GameSound) {
         if (soundEnabled) audioController.play(sound, soundVolume)
     }
-    val calibrationPitchSamples = remember { mutableListOf<Float>() }
-    val calibrationRollSamples = remember { mutableListOf<Float>() }
+    val rotation = rememberTiltDisplayRotation()
+    val calibration = remember(rotation) { TiltCalibration() }
     val currentPitchDelta by rememberUpdatedState(angleDelta(rawPitch, neutralPitch))
     val currentRollDelta by rememberUpdatedState(angleDelta(rawRoll, neutralRoll))
     val currentSensitivity by rememberUpdatedState(sensitivity)
@@ -198,39 +199,28 @@ fun GameScreen(
             rawPitch = pitch
             rawRoll = roll
         },
-        onCalibrationReading = { pitch, roll ->
-            if (isCalibrating) {
-                calibrationPitchSamples += pitch
-                calibrationRollSamples += roll
+        onCalibrationReading = { pitch, roll, filteredPitch, filteredRoll ->
+            if ((view.display?.rotation ?: 0) == rotation) {
+                calibration.record(pitch, roll, filteredPitch, filteredRoll)
             }
         },
         onAvailabilityChanged = { sensorAvailable = it }
     )
 
-    LaunchedEffect(isCalibrating) {
+    LaunchedEffect(isCalibrating, rotation) {
         if (isCalibrating) {
             calibrationMessage = "Hold still in a comfortable position."
-            var attempts = 0
-            while (isCalibrating && attempts < 10) {
-                calibrationPitchSamples.clear()
-                calibrationRollSamples.clear()
-                delay(1_000)
-                val pitch = stableCalibrationAngle(calibrationPitchSamples)
-                val roll = stableCalibrationAngle(calibrationRollSamples)
-                // Wait for the gameplay filter to catch up after rotating the phone.
-                if (pitch != null && roll != null &&
-                    kotlin.math.abs(angleDelta(rawPitch, pitch)) <= 0.5f &&
-                    kotlin.math.abs(angleDelta(rawRoll, roll)) <= 0.5f
-                ) {
-                    neutralPitch = pitch
-                    neutralRoll = roll
-                    isCalibrated = true
-                    break
-                }
+            val neutral = calibration.calibrate(onWaiting = {
                 calibrationMessage = "Waiting for a steady hold. Keep the phone still."
-                attempts++
+            })
+            if (!isCalibrating || (view.display?.rotation ?: 0) != rotation) return@LaunchedEffect
+            if (neutral != null) {
+                neutralPitch = neutral.pitch
+                neutralRoll = neutral.roll
+                isCalibrated = true
+            } else {
+                calibrationMessage = "Could not get steady readings. Hold still and try again."
             }
-            if (!isCalibrated) calibrationMessage = "Could not get steady readings. Hold still and try again."
             isCalibrating = false
         }
     }
@@ -459,8 +449,6 @@ fun GameScreen(
     ) {
         val isLandscape = maxWidth > maxHeight
         val onCalibrate = {
-            calibrationPitchSamples.clear()
-            calibrationRollSamples.clear()
             isCalibrated = false
             if (isLandscape) {
                 isCalibrating = true
@@ -472,7 +460,7 @@ fun GameScreen(
             boardAspectRatio = maxWidth.value / maxHeight.value
         }
 
-        LaunchedEffect(isLandscape) {
+        LaunchedEffect(isLandscape, rotation) {
             isCalibrated = false
             tiltColliding = false
             isCalibrating = false
@@ -481,8 +469,6 @@ fun GameScreen(
         LaunchedEffect(isLandscape, waitingForLandscape) {
             if (isLandscape && waitingForLandscape) {
                 waitingForLandscape = false
-                calibrationPitchSamples.clear()
-                calibrationRollSamples.clear()
                 isCalibrating = true
             }
         }
@@ -524,8 +510,6 @@ fun GameScreen(
                 onPause = { isPaused = true },
                 onResume = { isPaused = false },
                 onRecalibrate = {
-                    calibrationPitchSamples.clear()
-                    calibrationRollSamples.clear()
                     isPaused = true
                     isCalibrated = false
                     isCalibrating = true

@@ -8,12 +8,18 @@ import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
+import android.hardware.display.DisplayManager
+import android.os.Handler
+import android.os.Looper
 import android.view.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalView
 import kotlin.math.abs
 import kotlin.math.pow
 import kotlin.math.sign
@@ -67,6 +73,17 @@ fun processTilt(
     return ProcessedTilt(limitedInput, horizontalActive, verticalActive)
 }
 
+internal data class SingleAxisTilt(val value: Float, val active: Boolean)
+
+/** Apply the solo response curve and dead zone to only the player's assigned axis. */
+internal fun processSingleAxisTilt(
+    pitchDelta: Float, rollDelta: Float, horizontalControl: Boolean, wasActive: Boolean
+): SingleAxisTilt {
+    val angle = if (horizontalControl) rollDelta else -pitchDelta
+    val active = axisIsActive(angle, wasActive)
+    return SingleAxisTilt(normalizeTilt(angle, active), active)
+}
+
 private fun limitTiltVector(input: TiltInput): TiltInput {
     val magnitude = sqrt(input.x * input.x + input.y * input.y)
     if (magnitude <= 1f) return input
@@ -108,21 +125,41 @@ fun averageAngles(angles: List<Float>): Float {
 }
 
 @Composable
+internal fun rememberTiltDisplayRotation(): Int {
+    val view = LocalView.current
+    var rotation by remember(view) { mutableIntStateOf(view.display?.rotation ?: Surface.ROTATION_0) }
+    DisposableEffect(view) {
+        val manager = view.context.getSystemService(Context.DISPLAY_SERVICE) as DisplayManager
+        val listener = object : DisplayManager.DisplayListener {
+            override fun onDisplayChanged(displayId: Int) {
+                val display = view.display ?: return
+                if (display.displayId == displayId) rotation = display.rotation
+            }
+            override fun onDisplayAdded(displayId: Int) = Unit
+            override fun onDisplayRemoved(displayId: Int) = Unit
+        }
+        // A half-turn can change the control axes without changing landscape orientation.
+        manager.registerDisplayListener(listener, Handler(Looper.getMainLooper()))
+        rotation = view.display?.rotation ?: Surface.ROTATION_0
+        onDispose { manager.unregisterDisplayListener(listener) }
+    }
+    return rotation
+}
+
+@Composable
 internal fun TiltSensorEffect(
     onReading: (pitch: Float, roll: Float) -> Unit,
     onAvailabilityChanged: (Boolean) -> Unit,
-    onCalibrationReading: (pitch: Float, roll: Float) -> Unit = { _, _ -> }
+    onCalibrationReading: (pitch: Float, roll: Float, filteredPitch: Float, filteredRoll: Float) -> Unit
 ) {
-    val context = LocalContext.current
+    val view = LocalView.current
     val currentOnReading by rememberUpdatedState(onReading)
     val currentOnAvailabilityChanged by rememberUpdatedState(onAvailabilityChanged)
     val currentCalibrationReading by rememberUpdatedState(onCalibrationReading)
 
-    DisposableEffect(context) {
-        val sensorManager = context.getSystemService(Context.SENSOR_SERVICE) as SensorManager
+    DisposableEffect(view) {
+        val sensorManager = view.context.getSystemService(Context.SENSOR_SERVICE) as SensorManager
         val rotationSensor = sensorManager.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR)
-        currentOnAvailabilityChanged(rotationSensor != null)
-
         val listener = object : SensorEventListener {
             private val rotationMatrix = FloatArray(9)
             private val remappedMatrix = FloatArray(9)
@@ -130,37 +167,41 @@ internal fun TiltSensorEffect(
             private var filteredPitch = 0f
             private var filteredRoll = 0f
             private var hasReading = false
+            private var lastRotation: Int? = null
 
             override fun onSensorChanged(event: SensorEvent) {
                 SensorManager.getRotationMatrixFromVector(rotationMatrix, event.values)
-                val (axisX, axisY) = when (context.display?.rotation ?: Surface.ROTATION_0) {
+                val rotation = view.display?.rotation ?: Surface.ROTATION_0
+                val (axisX, axisY) = when (rotation) {
                     Surface.ROTATION_90 -> SensorManager.AXIS_Y to SensorManager.AXIS_MINUS_X
                     Surface.ROTATION_180 -> SensorManager.AXIS_MINUS_X to SensorManager.AXIS_MINUS_Y
                     Surface.ROTATION_270 -> SensorManager.AXIS_MINUS_Y to SensorManager.AXIS_X
                     else -> SensorManager.AXIS_X to SensorManager.AXIS_Y
                 }
-                SensorManager.remapCoordinateSystem(rotationMatrix, axisX, axisY, remappedMatrix)
+                if (!SensorManager.remapCoordinateSystem(rotationMatrix, axisX, axisY, remappedMatrix)) return
                 SensorManager.getOrientation(remappedMatrix, orientation)
                 val pitch = Math.toDegrees(orientation[1].toDouble()).toFloat()
                 val roll = Math.toDegrees(orientation[2].toDouble()).toFloat()
-                currentCalibrationReading(pitch, roll)
-                if (!hasReading) {
+                if (!pitch.isFinite() || !roll.isFinite()) return
+                // Never smooth an angle in one screen coordinate frame into another.
+                if (!hasReading || lastRotation != rotation) {
                     filteredPitch = pitch
                     filteredRoll = roll
                     hasReading = true
+                    lastRotation = rotation
                 } else {
                     filteredPitch = smoothAngle(filteredPitch, pitch)
                     filteredRoll = smoothAngle(filteredRoll, roll)
                 }
+                currentCalibrationReading(pitch, roll, filteredPitch, filteredRoll)
                 currentOnReading(filteredPitch, filteredRoll)
             }
 
             override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
         }
 
-        if (rotationSensor != null) {
-            sensorManager.registerListener(listener, rotationSensor, SensorManager.SENSOR_DELAY_GAME)
-        }
+        currentOnAvailabilityChanged(rotationSensor != null &&
+            sensorManager.registerListener(listener, rotationSensor, SensorManager.SENSOR_DELAY_GAME))
         onDispose { sensorManager.unregisterListener(listener) }
     }
 }
