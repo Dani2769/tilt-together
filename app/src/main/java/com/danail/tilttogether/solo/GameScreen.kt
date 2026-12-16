@@ -1,107 +1,71 @@
 package com.danail.tilttogether.solo
 
-import com.danail.tilttogether.game.LevelResult
-import com.danail.tilttogether.game.Sensitivity
-
-import com.danail.tilttogether.audio.GameAudioController
-import com.danail.tilttogether.audio.GameSound
-import com.danail.tilttogether.audio.SoloMusicScene
-import com.danail.tilttogether.game.BallPosition
-import com.danail.tilttogether.game.DAMAGE_COOLDOWN_SECONDS
-import com.danail.tilttogether.game.GAME_LEVELS
-import com.danail.tilttogether.game.GameBoard
-import com.danail.tilttogether.game.GameLevel
-import com.danail.tilttogether.game.GameStatus
-import com.danail.tilttogether.game.MAX_HEALTH
-import com.danail.tilttogether.game.Obstacle
-import com.danail.tilttogether.game.PlayerSettings
-import com.danail.tilttogether.game.RAPID_WALL_HIT_THRESHOLD
-import com.danail.tilttogether.game.RAPID_WALL_HIT_WINDOW_SECONDS
-import com.danail.tilttogether.game.TutorialTip
-import com.danail.tilttogether.game.WALL_SLOWDOWN_MULTIPLIER
-import com.danail.tilttogether.game.WALL_SLOWDOWN_SECONDS
-import com.danail.tilttogether.game.ballIntersectsAnyObstacle
-import com.danail.tilttogether.game.calculateLevelResult
-import com.danail.tilttogether.game.checkpointAt
-import com.danail.tilttogether.game.collectibleIdsAt
-import com.danail.tilttogether.game.formatTime
-import com.danail.tilttogether.game.isGoalUnlocked
-import com.danail.tilttogether.game.isInsideGoal
-import com.danail.tilttogether.game.movementIntersectsAnyObstacle
-import com.danail.tilttogether.game.movingObstaclesAt
-import com.danail.tilttogether.game.nextLevelIndex
-import com.danail.tilttogether.game.obstaclesAt
-import com.danail.tilttogether.game.shouldRunTimer
-import com.danail.tilttogether.game.takeDamage
-import com.danail.tilttogether.game.tickRound
-import com.danail.tilttogether.game.tryMoveBall
-import com.danail.tilttogether.input.TILT_SPEED_PER_SECOND
-import com.danail.tilttogether.input.TiltCalibration
-import com.danail.tilttogether.input.TiltSensorEffect
-import com.danail.tilttogether.input.angleDelta
-import com.danail.tilttogether.input.processTilt
-import com.danail.tilttogether.input.rememberTiltDisplayRotation
-import com.danail.tilttogether.input.tiltDisplacement
-
+import android.content.res.Configuration
 import android.view.HapticFeedbackConstants
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Slider
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.SideEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.setValue
-import androidx.compose.runtime.withFrameNanos
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.mapSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.danail.tilttogether.ui.theme.TiltTogetherTheme
-import kotlinx.coroutines.delay
-import kotlin.math.sign
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.findViewTreeLifecycleOwner
+import com.danail.tilttogether.audio.GameAudioController
+import com.danail.tilttogether.audio.GameSound
+import com.danail.tilttogether.audio.SoloMusicScene
+import com.danail.tilttogether.game.*
+import com.danail.tilttogether.input.*
+import com.danail.tilttogether.ui.theme.*
+
+// Only serializable gameplay values cross an Activity recreation. Always obtain a new neutral hold.
+private val roundSaver = mapSaver<SoloRound>(
+    save = { round ->
+        mapOf(
+            "level" to round.levelIndex, "x" to round.ball.x, "y" to round.ball.y,
+            "elapsed" to round.elapsed, "health" to round.health, "hits" to round.hits,
+            "keys" to ArrayList(round.keys), "checkpoint" to round.checkpoint,
+            "hold" to round.interrupted().hold, "cooldown" to round.damageCooldown,
+            "slowdown" to round.slowdown, "status" to round.status.name,
+            "recent" to round.recentHits.toDoubleArray()
+        )
+    },
+    restore = {
+        SoloRound(
+            levelIndex = it["level"] as Int,
+            ball = BallPosition(it["x"] as Float, it["y"] as Float),
+            elapsed = it["elapsed"] as Double,
+            health = it["health"] as Int,
+            hits = it["hits"] as Int,
+            keys = (it["keys"] as List<*>).filterIsInstance<String>().toSet(),
+            checkpoint = it["checkpoint"] as String?,
+            hold = it["hold"] as Float,
+            damageCooldown = it["cooldown"] as Float,
+            slowdown = it["slowdown"] as Float,
+            recentHits = (it["recent"] as DoubleArray).toList(),
+            status = GameStatus.valueOf(it["status"] as String)
+        )
+    }
+)
+
+private const val HOLD_STILL = "Hold your device at a comfortable angle and keep it still."
 
 @Composable
 fun GameScreen(
@@ -121,1127 +85,474 @@ fun GameScreen(
     onLevelCompleted: (levelIndex: Int, result: LevelResult) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier
 ) {
-    var currentLevelIndex by remember { mutableStateOf(initialLevelIndex) }
-    val currentLevel = GAME_LEVELS[currentLevelIndex]
-    var ballPosition by remember { mutableStateOf(currentLevel.start) }
-    var collisionCount by remember { mutableStateOf(0) }
-    var remainingHealth by remember { mutableStateOf(MAX_HEALTH) }
-    var collectedIds by remember { mutableStateOf(emptySet<String>()) }
-    var activeCheckpointId by remember { mutableStateOf<String?>(null) }
-    var respawnPosition by remember { mutableStateOf(currentLevel.start) }
-    var damageCooldownRemaining by remember { mutableStateOf(0f) }
-    var rapidWallHitCount by remember { mutableStateOf(0) }
-    var lastWallHitSeconds by remember { mutableStateOf(-100f) }
-    var wallSlowdownRemaining by remember { mutableStateOf(0f) }
-    var remainingSeconds by remember { mutableStateOf(currentLevel.timeLimitSeconds) }
-    var levelElapsedSeconds by remember { mutableStateOf(0f) }
-    var boardAspectRatio by remember { mutableStateOf(1f) }
-    var gameStatus by remember { mutableStateOf(GameStatus.PLAYING) }
-    var rawPitch by remember { mutableStateOf(0f) }
-    var rawRoll by remember { mutableStateOf(0f) }
-    var neutralPitch by remember { mutableStateOf(0f) }
-    var neutralRoll by remember { mutableStateOf(0f) }
-    var isCalibrated by remember { mutableStateOf(false) }
-    var isCalibrating by remember { mutableStateOf(false) }
-    var calibrationMessage by remember { mutableStateOf("Hold still in a comfortable position.") }
-    var isPaused by remember { mutableStateOf(false) }
-    var sensorAvailable by remember { mutableStateOf(false) }
-    var tiltColliding by remember { mutableStateOf(false) }
-    var sensitivity by remember { mutableStateOf(initialSensitivity) }
-    var levelResult by remember { mutableStateOf<LevelResult?>(null) }
-    var waitingForLandscape by rememberSaveable { mutableStateOf(false) }
-    var activeTutorialTip by remember { mutableStateOf<TutorialTip?>(null) }
+    var round by rememberSaveable(stateSaver = roundSaver) { mutableStateOf(SoloRound(initialLevelIndex)) }
+    val rotation = rememberTiltDisplayRotation()
+    val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
     val view = LocalView.current
-    val context = LocalContext.current
-    val lifecycleOwner = view.findViewTreeLifecycleOwner()
-    var appInForeground by remember { mutableStateOf(true) }
-    val audioController = remember(context.applicationContext) {
-        GameAudioController(context.applicationContext)
+    val lifecycle = view.findViewTreeLifecycleOwner()?.lifecycle
+    var foreground by remember(lifecycle) {
+        mutableStateOf(lifecycle?.currentState?.isAtLeast(Lifecycle.State.RESUMED) == true)
     }
-    DisposableEffect(audioController) {
-        onDispose {
-            audioController.release()
-        }
-    }
-    DisposableEffect(lifecycleOwner) {
+    var paused by remember { mutableStateOf(false) }
+    var settingsOpen by remember { mutableStateOf(false) }
+    var sensitivity by remember { mutableStateOf(initialSensitivity) }
+    val settings = PlayerSettings(sensitivity, vibrationEnabled, soundEnabled, soundVolume, musicEnabled, musicVolume)
+    val context = LocalContext.current.applicationContext
+    val audio = remember(context) { GameAudioController(context) }
+    DisposableEffect(audio) { onDispose { audio.release() } }
+
+    val calibration = remember(rotation, landscape, foreground) { TiltCalibration() }
+    var neutral by remember(calibration, round.levelIndex) { mutableStateOf<NeutralTilt?>(null) }
+    var calibrationMessage by remember(calibration, round.levelIndex) { mutableStateOf(HOLD_STILL) }
+    var collecting by remember(calibration) { mutableStateOf(false) }
+    var sensorAvailable by remember { mutableStateOf(false) }
+    var pitch by remember { mutableFloatStateOf(0f) }
+    var roll by remember { mutableFloatStateOf(0f) }
+    var lastReading by remember { mutableLongStateOf(0L) }
+    var staleInput by remember { mutableStateOf(false) }
+
+    DisposableEffect(lifecycle, calibration, round.levelIndex) {
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
-                Lifecycle.Event.ON_START -> appInForeground = true
-                Lifecycle.Event.ON_STOP -> appInForeground = false
+                Lifecycle.Event.ON_RESUME -> foreground = true
+                Lifecycle.Event.ON_PAUSE -> {
+                    foreground = false
+                    // A short interruption can begin and end between two rendered frames.
+                    // Invalidate the old neutral immediately, even if Compose skips that frame.
+                    neutral = null
+                    collecting = false
+                    settingsOpen = false
+                    paused = false
+                    round = round.interrupted()
+                }
                 else -> Unit
             }
         }
-        lifecycleOwner?.lifecycle?.addObserver(observer)
-        onDispose { lifecycleOwner?.lifecycle?.removeObserver(observer) }
+        lifecycle?.addObserver(observer)
+        onDispose { lifecycle?.removeObserver(observer) }
     }
-    SideEffect {
-        onMusicSceneChange(if (isPaused || !isCalibrated) SoloMusicScene.MENU else SoloMusicScene.GAME)
-    }
-    fun playSound(sound: GameSound) {
-        if (soundEnabled) audioController.play(sound, soundVolume)
-    }
-    val rotation = rememberTiltDisplayRotation()
-    val calibration = remember(rotation) { TiltCalibration() }
-    val currentPitchDelta by rememberUpdatedState(angleDelta(rawPitch, neutralPitch))
-    val currentRollDelta by rememberUpdatedState(angleDelta(rawRoll, neutralRoll))
-    val currentSensitivity by rememberUpdatedState(sensitivity)
-    val runtimeSettings = PlayerSettings(
-        sensitivity = sensitivity,
-        vibrationEnabled = vibrationEnabled,
-        soundEnabled = soundEnabled,
-        soundVolume = soundVolume,
-        musicEnabled = musicEnabled,
-        musicVolume = musicVolume
-    )
-
-    TiltSensorEffect(
-        onReading = { pitch, roll ->
-            rawPitch = pitch
-            rawRoll = roll
-        },
-        onCalibrationReading = { pitch, roll, filteredPitch, filteredRoll ->
-            if ((view.display?.rotation ?: 0) == rotation) {
-                calibration.record(pitch, roll, filteredPitch, filteredRoll)
-            }
-        },
-        onAvailabilityChanged = { sensorAvailable = it }
-    )
-
-    LaunchedEffect(isCalibrating, rotation) {
-        if (isCalibrating) {
-            calibrationMessage = "Hold still in a comfortable position."
-            val neutral = calibration.calibrate(onWaiting = {
-                calibrationMessage = "Waiting for a steady hold. Keep the phone still."
-            })
-            if (!isCalibrating || (view.display?.rotation ?: 0) != rotation) return@LaunchedEffect
-            if (neutral != null) {
-                neutralPitch = neutral.pitch
-                neutralRoll = neutral.roll
-                isCalibrated = true
-            } else {
-                calibrationMessage = "Could not get steady readings. Hold still and try again."
-            }
-            isCalibrating = false
-        }
-    }
-
-    LaunchedEffect(gameStatus, isCalibrated, isPaused) {
-        while (shouldRunTimer(gameStatus, isCalibrated, isPaused)) {
-            delay(1_000)
-            val nextClock = tickRound(remainingSeconds, gameStatus)
-            remainingSeconds = nextClock.remainingSeconds
-            gameStatus = nextClock.status
-            if (nextClock.status == GameStatus.LOST) playSound(GameSound.GAME_OVER)
-        }
-    }
-
-    LaunchedEffect(currentLevelIndex, gameStatus, isCalibrated, isPaused, dismissedTutorialIds) {
-        activeTutorialTip = null
-        if (gameStatus == GameStatus.PLAYING && isCalibrated && !isPaused) {
-            val tip = currentLevel.tutorialTips.firstOrNull { it.id !in dismissedTutorialIds }
-            if (tip != null) {
-                activeTutorialTip = tip
-                delay(4_500)
-                if (activeTutorialTip?.id == tip.id) {
-                    activeTutorialTip = null
-                    onTutorialDismissed(tip.id)
+    LaunchedEffect(rotation, landscape) { round = round.interrupted() }
+    if (foreground && landscape && round.status == GameStatus.PLAYING) {
+        TiltSensorEffect(
+            onAvailabilityChanged = { sensorAvailable = it },
+            onReading = { p, r ->
+                pitch = p
+                roll = r
+                lastReading = System.nanoTime()
+            },
+            onCalibrationReading = { p, r, filteredP, filteredR ->
+                if (collecting && (view.display?.rotation ?: 0) == rotation) {
+                    calibration.record(p, r, filteredP, filteredR)
                 }
             }
-        }
-    }
-
-    fun applyDamageAndRespawn(): Boolean {
-        if (gameStatus != GameStatus.PLAYING || damageCooldownRemaining > 0f) return false
-        ballPosition = respawnPosition
-        collisionCount++
-        val damage = takeDamage(remainingHealth, gameStatus)
-        remainingHealth = damage.remainingHealth
-        gameStatus = damage.status
-        playSound(if (damage.status == GameStatus.LOST) GameSound.GAME_OVER else GameSound.DAMAGE)
-        damageCooldownRemaining = DAMAGE_COOLDOWN_SECONDS
-        tiltColliding = false
-        if (vibrationEnabled) view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
-        return true
-    }
-
-    fun move(dx: Float, dy: Float, continuous: Boolean = false) {
-        if (gameStatus != GameStatus.PLAYING) return
-        val liveMovingObstacles = movingObstaclesAt(currentLevel, levelElapsedSeconds)
-        if (movementIntersectsAnyObstacle(
-                ballPosition,
-                dx,
-                dy,
-                liveMovingObstacles,
-                boardAspectRatio
-            ) && applyDamageAndRespawn()
-        ) {
-            return
-        }
-        val result = tryMoveBall(
-            ballPosition,
-            dx,
-            dy,
-            obstaclesAt(currentLevel, levelElapsedSeconds),
-            boardAspectRatio
         )
-        ballPosition = result.position
-        if (ballIntersectsAnyObstacle(
-                result.position,
-                currentLevel.hazards.map { it.bounds },
-                boardAspectRatio
-            ) && applyDamageAndRespawn()
-        ) return
-        checkpointAt(result.position, currentLevel, boardAspectRatio)?.let { checkpoint ->
-            if (checkpoint.id != activeCheckpointId) playSound(GameSound.CHECKPOINT)
-            activeCheckpointId = checkpoint.id
-            respawnPosition = checkpoint.position
-        }
-        val wasGoalUnlocked = isGoalUnlocked(currentLevel, collectedIds)
-        val foundIds = collectibleIdsAt(result.position, currentLevel, boardAspectRatio) - collectedIds
-        val updatedCollectedIds = collectedIds + foundIds
-        if (foundIds.isNotEmpty()) playSound(GameSound.KEY)
-        collectedIds = updatedCollectedIds
-        if (result.collided && (!continuous || !tiltColliding)) {
-            collisionCount++
-            playSound(GameSound.COLLISION)
-            rapidWallHitCount = if (
-                levelElapsedSeconds - lastWallHitSeconds <= RAPID_WALL_HIT_WINDOW_SECONDS
-            ) rapidWallHitCount + 1 else 1
-            lastWallHitSeconds = levelElapsedSeconds
-            if (rapidWallHitCount >= RAPID_WALL_HIT_THRESHOLD) {
-                rapidWallHitCount = 0
-                wallSlowdownRemaining = WALL_SLOWDOWN_SECONDS
-                val rebound = tryMoveBall(
-                    result.position,
-                    dx = -sign(dx) * 0.025f,
-                    dy = -sign(dy) * 0.025f,
-                    obstacles = obstaclesAt(currentLevel, levelElapsedSeconds),
-                    boardAspectRatio = boardAspectRatio
-                )
-                ballPosition = rebound.position
-                if (vibrationEnabled) {
-                    view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                }
-            }
-        }
-        if (continuous) tiltColliding = result.collided
-        val goalUnlocked = isGoalUnlocked(currentLevel, updatedCollectedIds)
-        if (!wasGoalUnlocked && goalUnlocked) playSound(GameSound.GOAL_UNLOCKED)
-        if (goalUnlocked &&
-            isInsideGoal(result.position, currentLevel.goal, boardAspectRatio)
-        ) {
-            gameStatus = GameStatus.WON
-            playSound(GameSound.COMPLETE)
-            levelResult = calculateLevelResult(currentLevel, remainingSeconds, remainingHealth, collisionCount)
-            onLevelCompleted(currentLevelIndex, levelResult!!)
-        }
     }
 
-    LaunchedEffect(gameStatus, isCalibrated, isPaused) {
-        var previousFrameNanos = 0L
-        var horizontalActive = false
-        var verticalActive = false
-        while (gameStatus == GameStatus.PLAYING && isCalibrated && !isPaused) {
-            val frameNanos = withFrameNanos { it }
-            if (previousFrameNanos == 0L) {
-                previousFrameNanos = frameNanos
-                continue
-            }
-            val elapsedSeconds = ((frameNanos - previousFrameNanos) / 1_000_000_000f)
-                .coerceAtMost(0.05f)
-            previousFrameNanos = frameNanos
-            levelElapsedSeconds += elapsedSeconds
-            damageCooldownRemaining = (damageCooldownRemaining - elapsedSeconds).coerceAtLeast(0f)
-            wallSlowdownRemaining = (wallSlowdownRemaining - elapsedSeconds).coerceAtLeast(0f)
-            val liveMovingObstacles = movingObstaclesAt(currentLevel, levelElapsedSeconds)
-            if (ballIntersectsAnyObstacle(ballPosition, liveMovingObstacles, boardAspectRatio) &&
-                applyDamageAndRespawn()
-            ) {
-                continue
-            }
-            val processed = processTilt(
-                pitchDelta = currentPitchDelta,
-                rollDelta = currentRollDelta,
-                horizontalWasActive = horizontalActive,
-                verticalWasActive = verticalActive
-            )
-            horizontalActive = processed.horizontalActive
-            verticalActive = processed.verticalActive
-            val slowdownMultiplier = if (wallSlowdownRemaining > 0f) WALL_SLOWDOWN_MULTIPLIER else 1f
-            val speed = TILT_SPEED_PER_SECOND * currentSensitivity.speedMultiplier * slowdownMultiplier
-            val displacement = tiltDisplacement(processed.input, speed, elapsedSeconds, boardAspectRatio)
-            val dx = displacement.x
-            val dy = displacement.y
-            if (dx != 0f || dy != 0f) {
-                move(dx, dy, continuous = true)
-            } else {
-                tiltColliding = false
-            }
+    val playSound by rememberUpdatedState<(GameSound) -> Unit> { sound ->
+        if (soundEnabled) audio.play(sound, soundVolume)
+        if (vibrationEnabled) when (sound) {
+            GameSound.DAMAGE, GameSound.GAME_OVER, GameSound.COMPLETE ->
+                view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+            GameSound.KEY, GameSound.CHECKPOINT, GameSound.GOAL_UNLOCKED, GameSound.SLOWDOWN ->
+                view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+            else -> Unit
         }
     }
-
-    fun reset() {
-        ballPosition = currentLevel.start
-        collisionCount = 0
-        remainingHealth = MAX_HEALTH
-        collectedIds = emptySet()
-        activeCheckpointId = null
-        respawnPosition = currentLevel.start
-        damageCooldownRemaining = 0f
-        rapidWallHitCount = 0
-        lastWallHitSeconds = -100f
-        wallSlowdownRemaining = 0f
-        remainingSeconds = currentLevel.timeLimitSeconds
-        levelElapsedSeconds = 0f
-        gameStatus = GameStatus.PLAYING
-        isPaused = false
-        tiltColliding = false
-        levelResult = null
-    }
-
-    fun nextLevel() {
-        val nextIndex = nextLevelIndex(currentLevelIndex, GAME_LEVELS.size)
-        currentLevelIndex = nextIndex
-        val nextLevel = GAME_LEVELS[nextIndex]
-        ballPosition = nextLevel.start
-        collisionCount = 0
-        remainingHealth = MAX_HEALTH
-        collectedIds = emptySet()
-        activeCheckpointId = null
-        respawnPosition = nextLevel.start
-        damageCooldownRemaining = 0f
-        rapidWallHitCount = 0
-        lastWallHitSeconds = -100f
-        wallSlowdownRemaining = 0f
-        remainingSeconds = nextLevel.timeLimitSeconds
-        levelElapsedSeconds = 0f
-        gameStatus = GameStatus.PLAYING
-        isPaused = false
-        tiltColliding = false
-        isCalibrated = false
-        levelResult = null
-        waitingForLandscape = false
-    }
-
-    val statusMessage = when (gameStatus) {
-        GameStatus.PLAYING -> when {
-            isCalibrating -> "Hold still - the round starts after calibration"
-            !isCalibrated -> "Calibrate to start the round"
-            else -> "Guide the ball into the green goal"
-        }
-        GameStatus.WON -> "Goal reached with ${formatTime(remainingSeconds)} remaining!"
-        GameStatus.LOST -> "Time is up!"
-    }
-    val statusColor = when (gameStatus) {
-        GameStatus.PLAYING -> Color(0xFF596377)
-        GameStatus.WON -> Color(0xFF087A4B)
-        GameStatus.LOST -> Color(0xFFB3261E)
-    }
-
-    BoxWithConstraints(
-        modifier = modifier
-            .fillMaxSize()
-            .background(
-                Brush.verticalGradient(
-                    listOf(Color(0xFF09051B), Color(0xFF120A2D), Color(0xFF05030E))
-                )
-            )
-    ) {
-        val isLandscape = maxWidth > maxHeight
-        val onCalibrate = {
-            isCalibrated = false
-            if (isLandscape) {
-                isCalibrating = true
-            } else {
-                waitingForLandscape = true
-            }
-        }
-        LaunchedEffect(maxWidth, maxHeight) {
-            boardAspectRatio = maxWidth.value / maxHeight.value
-        }
-
-        LaunchedEffect(isLandscape, rotation) {
-            isCalibrated = false
-            tiltColliding = false
-            isCalibrating = false
-        }
-
-        LaunchedEffect(isLandscape, waitingForLandscape) {
-            if (isLandscape && waitingForLandscape) {
-                waitingForLandscape = false
-                isCalibrating = true
-            }
-        }
-
-        if (waitingForLandscape && !isLandscape) {
-            RotateToLandscapeScreen()
-        } else if (gameStatus == GameStatus.PLAYING && !isCalibrated) {
-            CalibrationScreen(
-                level = currentLevel,
-                levelIndex = currentLevelIndex,
-                rawPitch = rawPitch,
-                rawRoll = rawRoll,
-                sensorAvailable = sensorAvailable,
-                isCalibrating = isCalibrating,
-                calibrationMessage = calibrationMessage,
-                sensitivity = sensitivity,
-                isLandscape = isLandscape,
-                onCalibrate = onCalibrate,
-                onSensitivityChange = { sensitivity = it; onSensitivityChanged(it) }
-            )
+    LaunchedEffect(calibration, collecting) {
+        if (!collecting || !landscape || !foreground) return@LaunchedEffect
+        val result = calibration.calibrate(onWaiting = {
+            calibrationMessage = "Almost there. Keep still for one second."
+        })
+        if (!collecting || !foreground || (view.display?.rotation ?: 0) != rotation) return@LaunchedEffect
+        collecting = false
+        if (result == null) {
+            calibrationMessage = "Couldn't get a steady reading. Hold still and retry."
         } else {
-            GameplayLayout(
-                level = currentLevel,
-                levelIndex = currentLevelIndex,
-                ballPosition = ballPosition,
-                collisionCount = collisionCount,
-                remainingHealth = remainingHealth,
-                collectedIds = collectedIds,
-                activeCheckpointId = activeCheckpointId,
-                levelElapsedSeconds = levelElapsedSeconds,
-                damageImmune = damageCooldownRemaining > 0f,
-                wallPenaltyActive = wallSlowdownRemaining > 0f,
-                remainingSeconds = remainingSeconds,
-                gameStatus = gameStatus,
-                obstacles = obstaclesAt(currentLevel, levelElapsedSeconds),
-                sensitivity = sensitivity,
-                onSensitivityChange = { sensitivity = it; onSensitivityChanged(it) },
-                isPaused = isPaused,
-                onPause = { isPaused = true },
-                onResume = { isPaused = false },
-                onRecalibrate = {
-                    isPaused = true
-                    isCalibrated = false
-                    isCalibrating = true
-                },
-                onExitToLobby = onExitToLobby,
-                onReset = ::reset,
-                onNextLevel = ::nextLevel,
-                levelResult = levelResult,
-                playerSettings = runtimeSettings,
-                onSettingsChanged = onSettingsChanged,
-                tutorialTip = activeTutorialTip,
-                onDismissTutorial = { tip ->
-                    activeTutorialTip = null
-                    onTutorialDismissed(tip.id)
-                }
-            )
+            neutral = result
+            staleInput = false
+            paused = false
+            settingsOpen = false
+            playSound(GameSound.GO)
         }
     }
-}
 
-@Composable
-private fun RotateToLandscapeScreen() {
+    val running = landscape && foreground && shouldRunTimer(round.status, neutral != null, paused)
+    SideEffect { onMusicSceneChange(if (running) SoloMusicScene.GAME else SoloMusicScene.MENU) }
+    val onComplete by rememberUpdatedState(onLevelCompleted)
+    LaunchedEffect(running, neutral, round.levelIndex) {
+        if (!running) return@LaunchedEffect
+        val hold = neutral ?: return@LaunchedEffect
+        var previous = withFrameNanos { it }
+        var horizontal = false
+        var vertical = false
+        while (foreground && !paused && round.status == GameStatus.PLAYING && neutral == hold) {
+            val now = withFrameNanos { it }
+            if (!foreground || paused || (view.display?.rotation ?: 0) != rotation) break
+            val dt = (now - previous) / 1_000_000_000f
+            previous = now
+            // A frozen sensor must not drive the ball or use up time.
+            val age = System.nanoTime() - lastReading
+            if (age > 250_000_000L) {
+                if (!staleInput) round = round.interrupted()
+                staleInput = true
+                if (age > 3_000_000_000L) {
+                    neutral = null
+                    calibrationMessage = "Tilt readings stopped. Calibrate to continue."
+                    break
+                }
+                continue
+            }
+            staleInput = false
+            val processed = processTilt(angleDelta(pitch, hold.pitch), angleDelta(roll, hold.roll),
+                horizontal, vertical)
+            horizontal = processed.horizontalActive
+            vertical = processed.verticalActive
+            round = round.advance(dt, processed.input, sensitivity, playSound)
+            if (round.status == GameStatus.WON) onComplete(round.levelIndex, round.result)
+        }
+    }
+
+    fun pause() {
+        round = round.interrupted()
+        paused = true
+    }
+    fun restart() {
+        round = SoloRound(round.levelIndex)
+        paused = false
+        settingsOpen = false
+    }
+    BackHandler {
+        when {
+            settingsOpen -> settingsOpen = false
+            paused -> paused = false
+            running -> pause()
+            else -> onExitToLobby()
+        }
+    }
     Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(Color(0xFF05030E))
-            .padding(32.dp),
+        modifier.fillMaxSize().background(Brush.verticalGradient(listOf(NeonSurface, NeonBackground)))
+            .safeDrawingPadding(),
         contentAlignment = Alignment.Center
     ) {
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(24.dp)
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(width = 96.dp, height = 164.dp)
-                    .border(4.dp, Color(0xFF28F0FF), RoundedCornerShape(18.dp)),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    "↻",
-                    style = MaterialTheme.typography.displayMedium,
-                    color = Color(0xFFFF3CAC),
-                    modifier = Modifier.graphicsLayer(rotationZ = -20f)
-                )
+        when {
+            round.status != GameStatus.PLAYING -> {
+                SoloBoard(round, Modifier.fillMaxSize())
+                ResultPanel(round, ::restart, {
+                    round = SoloRound(nextLevelIndex(round.levelIndex, GAME_LEVELS.size))
+                }, onExitToLobby)
             }
-            Text(
-                "ROTATE YOUR PHONE",
-                style = MaterialTheme.typography.headlineMedium,
-                fontWeight = FontWeight.Black,
-                color = Color(0xFFF7F4FF)
+            neutral == null || !landscape -> SetupPanel(
+                round, landscape, sensorAvailable, collecting, calibrationMessage, pitch, roll,
+                sensitivity, onSensitivity = { sensitivity = it; onSensitivityChanged(it) },
+                onCalibrate = { calibrationMessage = HOLD_STILL; collecting = true },
+                onBack = onExitToLobby,
+                dismissedTutorialIds = dismissedTutorialIds,
+                onTutorialDismissed = onTutorialDismissed
             )
-            Text(
-                "Turn your phone sideways to calibrate and start.",
-                style = MaterialTheme.typography.bodyLarge,
-                color = Color(0xFFB8B2D8)
-            )
-        }
-    }
-}
-
-@Composable
-private fun CalibrationScreen(
-    level: GameLevel,
-    levelIndex: Int,
-    rawPitch: Float,
-    rawRoll: Float,
-    sensorAvailable: Boolean,
-    isCalibrating: Boolean,
-    calibrationMessage: String,
-    sensitivity: Sensitivity,
-    isLandscape: Boolean,
-    onCalibrate: () -> Unit,
-    onSensitivityChange: (Sensitivity) -> Unit
-) {
-    Box(Modifier.fillMaxSize().padding(16.dp), contentAlignment = Alignment.Center) {
-        Surface(
-            modifier = Modifier
-                .fillMaxWidth(if (isLandscape) 0.58f else 1f)
-                .border(1.dp, Color(0xFF8B5CFF), RoundedCornerShape(28.dp)),
-            shape = RoundedCornerShape(28.dp),
-            color = Color(0xFF15112B),
-            tonalElevation = 4.dp
-        ) {
-            Column(
-                modifier = Modifier.padding(
-                    horizontal = 24.dp,
-                    vertical = if (isLandscape) 10.dp else 20.dp
-                ),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(if (isLandscape) 6.dp else 12.dp)
-            ) {
-                LevelBadge(level.name, levelIndex)
-                Text(
-                    "Ready to tilt?",
-                    style = if (isLandscape) MaterialTheme.typography.titleLarge else MaterialTheme.typography.headlineMedium,
-                    fontWeight = FontWeight.ExtraBold,
-                    color = Color(0xFFF7F4FF)
-                )
-                Text(
-                    if (isCalibrating || calibrationMessage.startsWith("Could not")) calibrationMessage
-                    else "Hold the phone comfortably, then calibrate. The timer starts when calibration finishes.",
-                    style = if (isLandscape) MaterialTheme.typography.bodySmall else MaterialTheme.typography.bodyMedium,
-                    color = Color(0xFFB8B2D8),
-                    maxLines = 2
-                )
-                if (isCalibrating) CircularProgressIndicator(color = Color(0xFF28F0FF))
-                Text(
-                    if (sensorAvailable) "Pitch %.1f°  •  Roll %.1f°".format(rawPitch, rawRoll) else "Rotation sensor unavailable",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = if (sensorAvailable) Color(0xFF43FF9C) else Color(0xFFFF5370)
-                )
-                SensitivitySelector(sensitivity, onSensitivityChange, compact = isLandscape)
-                Button(
-                    onClick = onCalibrate,
-                    enabled = sensorAvailable && !isCalibrating,
-                    modifier = Modifier.fillMaxWidth().height(if (isLandscape) 44.dp else 48.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = Color(0xFFFF3CAC),
-                        contentColor = Color(0xFF09051B),
-                        disabledContainerColor = Color(0xFF4A416A),
-                        disabledContentColor = Color(0xFFB8B2D8)
-                    )
-                ) {
-                    Text(
-                        if (isCalibrating) "Calibrating…" else "Calibrate and start",
-                        fontWeight = FontWeight.Bold
-                    )
+            else -> {
+                Column(Modifier.fillMaxSize()) {
+                    SoloHud(round, staleInput, ::pause)
+                    SoloBoard(round, Modifier.weight(1f).fillMaxWidth())
                 }
+                if (paused && settingsOpen) {
+                    SoloSettings(
+                        settings = settings,
+                        onChange = {
+                            sensitivity = it.sensitivity
+                            onSettingsChanged(it)
+                        },
+                        onRecalibrate = {
+                            settingsOpen = false
+                            paused = false
+                            neutral = null
+                            calibrationMessage = HOLD_STILL
+                        },
+                        onBack = { settingsOpen = false }
+                    )
+                } else if (paused) PausePanel(round, { paused = false }, { settingsOpen = true },
+                    ::restart, onExitToLobby)
             }
         }
     }
 }
 
 @Composable
-private fun GameplayLayout(
-    level: GameLevel,
-    levelIndex: Int,
-    ballPosition: BallPosition,
-    collisionCount: Int,
-    remainingHealth: Int,
-    collectedIds: Set<String>,
-    activeCheckpointId: String?,
-    levelElapsedSeconds: Float,
-    damageImmune: Boolean,
-    wallPenaltyActive: Boolean,
-    remainingSeconds: Int,
-    gameStatus: GameStatus,
-    obstacles: List<Obstacle>,
-    sensitivity: Sensitivity,
-    onSensitivityChange: (Sensitivity) -> Unit,
-    isPaused: Boolean,
-    onPause: () -> Unit,
-    onResume: () -> Unit,
-    onRecalibrate: () -> Unit,
-    onExitToLobby: () -> Unit,
-    onReset: () -> Unit,
-    onNextLevel: () -> Unit,
-    levelResult: LevelResult?,
-    playerSettings: PlayerSettings,
-    onSettingsChanged: (PlayerSettings) -> Unit,
-    tutorialTip: TutorialTip?,
-    onDismissTutorial: (TutorialTip) -> Unit
-) {
-    var settingsExpanded by remember { mutableStateOf(false) }
-    BackHandler {
-        if (settingsExpanded) settingsExpanded = false else onPause()
-    }
-    BoxWithConstraints(Modifier.fillMaxSize()) {
-        GameBoardWithResult(
-            level, ballPosition, obstacles, collectedIds, activeCheckpointId, levelElapsedSeconds,
-            damageImmune, wallPenaltyActive, gameStatus, collisionCount, remainingSeconds,
-            remainingHealth, levelIndex, onReset, onNextLevel, Modifier.fillMaxSize(), levelResult
+private fun SoloBoard(round: SoloRound, modifier: Modifier = Modifier) {
+    BoxWithConstraints(modifier, contentAlignment = Alignment.Center) {
+        // GameBoard has a 12dp frame around each edge. Keep the inner canvas at 2:1.
+        val width = minOf(maxWidth, (maxHeight - 24.dp).coerceAtLeast(1.dp) * SOLO_ASPECT + 24.dp)
+        val height = (width - 24.dp) / SOLO_ASPECT + 24.dp
+        GameBoard(
+            level = round.level,
+            ballPosition = round.ball,
+            obstacles = obstaclesAt(round.level, round.elapsed.toFloat()),
+            collectedIds = round.keys,
+            goalUnlocked = round.unlocked,
+            activeCheckpointId = round.checkpoint,
+            animationSeconds = round.elapsed.toFloat(),
+            damageImmune = round.damageCooldown > 0f,
+            wallPenaltyActive = round.slowdown > 0f,
+            switchHold = round.hold,
+            gateOpen = round.gateOpen,
+            modifier = Modifier.size(width, height)
         )
-        Row(
-            modifier = Modifier.align(Alignment.TopStart).padding(12.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Surface(shape = RoundedCornerShape(14.dp), color = Color(0xE015112B), tonalElevation = 4.dp) {
-                Column(
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    Text("TIME", style = MaterialTheme.typography.labelSmall, color = Color(0xFF28F0FF))
-                    Text(
-                        formatTime(remainingSeconds),
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.ExtraBold,
-                        color = if (remainingSeconds <= 10) Color(0xFFFF5370) else Color(0xFFF7F4FF)
-                    )
-                }
-            }
-            Surface(shape = RoundedCornerShape(14.dp), color = Color(0xE015112B), tonalElevation = 4.dp) {
-                Column(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    Text("HEALTH", style = MaterialTheme.typography.labelSmall, color = Color(0xFFFF3CAC))
-                    Text(
-                        "♥".repeat(remainingHealth) + "♡".repeat(MAX_HEALTH - remainingHealth),
-                        style = MaterialTheme.typography.titleLarge,
-                        color = Color(0xFFFF3CAC)
-                    )
-                }
-            }
-        }
-        AnimatedVisibility(
-            visible = tutorialTip != null && !isPaused,
-            enter = fadeIn(),
-            exit = fadeOut(),
-            modifier = Modifier.align(Alignment.BottomCenter).padding(20.dp)
-        ) {
-            tutorialTip?.let { tip ->
-                TutorialBanner(tip = tip, onDismiss = { onDismissTutorial(tip) })
-            }
-        }
-        if (!isPaused) {
-            Button(
-                onClick = onPause,
-                modifier = Modifier.align(Alignment.TopEnd).padding(12.dp),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = Color(0xE0211A42),
-                    contentColor = Color(0xFF28F0FF)
-                )
-            ) { Text("Pause / Menu") }
-        } else if (settingsExpanded) {
-            InGameSettingsOverlay(
-                settings = playerSettings.copy(sensitivity = sensitivity),
-                onSettingsChange = { updated ->
-                    onSensitivityChange(updated.sensitivity)
-                    onSettingsChanged(updated)
-                },
-                onRecalibrate = {
-                    settingsExpanded = false
-                    onRecalibrate()
-                },
-                onClose = { settingsExpanded = false }
-            )
-        } else {
-            PauseOverlay(
-                onResume = onResume,
-                onOpenSettings = { settingsExpanded = true },
-                onReset = onReset,
-                onExitToLobby = onExitToLobby
-            ) {
-                GameHud(level, levelIndex, collisionCount, collectedIds.size)
-            }
-        }
     }
 }
 
 @Composable
-private fun TutorialBanner(tip: TutorialTip, onDismiss: () -> Unit) {
-    Surface(
-        shape = RoundedCornerShape(18.dp),
-        color = Color(0xF0211A42),
-        tonalElevation = 8.dp,
-        modifier = Modifier.border(1.dp, Color(0xFF28F0FF), RoundedCornerShape(18.dp))
-    ) {
-        Row(
-            modifier = Modifier.padding(start = 16.dp, top = 10.dp, bottom = 10.dp, end = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            Column(Modifier.weight(1f, fill = false)) {
-                Text(tip.title, color = Color(0xFF28F0FF), fontWeight = FontWeight.Black)
-                Text(tip.message, color = Color(0xFFF7F4FF), style = MaterialTheme.typography.bodySmall)
-            }
-            TextButton(onClick = onDismiss) { Text("GOT IT", color = Color(0xFFFFE45E)) }
-        }
-    }
-}
-
-@Composable
-private fun GameHud(
-    level: GameLevel,
-    levelIndex: Int,
-    hits: Int,
-    collectedCount: Int,
-    modifier: Modifier = Modifier
-) {
-    Column(modifier, horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        LevelBadge(level.name, levelIndex)
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            MetricCard("HITS", hits.toString(), Modifier.weight(1f))
-            if (level.collectibles.isNotEmpty()) {
-                MetricCard("KEYS", "$collectedCount/${level.collectibles.size}", Modifier.weight(1f), Color(0xFFFFE45E))
-            }
-        }
-    }
-}
-
-@Composable
-private fun InGameSettingsOverlay(
-    settings: PlayerSettings,
-    onSettingsChange: (PlayerSettings) -> Unit,
-    onRecalibrate: () -> Unit,
-    onClose: () -> Unit
-) {
-    Surface(Modifier.fillMaxSize(), color = Color(0xE605030E)) {
-        Box(Modifier.fillMaxSize().padding(16.dp), contentAlignment = Alignment.Center) {
-            Surface(
-                modifier = Modifier
-                    .fillMaxWidth(0.72f)
-                    .border(1.dp, Color(0xFF8B5CFF), RoundedCornerShape(24.dp)),
-                shape = RoundedCornerShape(24.dp),
-                color = Color(0xFF15112B)
-            ) {
-                Column(
-                    modifier = Modifier
-                        .verticalScroll(rememberScrollState())
-                        .padding(20.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Text(
-                        "⚙ GAME SETTINGS",
-                        style = MaterialTheme.typography.headlineSmall,
-                        fontWeight = FontWeight.Black,
-                        color = Color(0xFF28F0FF)
-                    )
-                    SensitivitySelector(
-                        sensitivity = settings.sensitivity,
-                        onSensitivityChange = { onSettingsChange(settings.copy(sensitivity = it)) },
-                        compact = false
-                    )
-                    OutlinedButton(onClick = onRecalibrate, modifier = Modifier.fillMaxWidth()) {
-                        Text("RECALIBRATE")
-                    }
-                    InGameSettingSwitch("Collision vibration", settings.vibrationEnabled) {
-                        onSettingsChange(settings.copy(vibrationEnabled = it))
-                    }
-                    InGameSettingSwitch("Sound effects", settings.soundEnabled) {
-                        onSettingsChange(settings.copy(soundEnabled = it))
-                    }
-                    InGameVolumeSlider("SFX", settings.soundVolume, settings.soundEnabled) {
-                        onSettingsChange(settings.copy(soundVolume = it))
-                    }
-                    InGameSettingSwitch("Background music", settings.musicEnabled) {
-                        onSettingsChange(settings.copy(musicEnabled = it))
-                    }
-                    InGameVolumeSlider("MUSIC", settings.musicVolume, settings.musicEnabled) {
-                        onSettingsChange(settings.copy(musicVolume = it))
-                    }
-                    Button(onClick = onClose, modifier = Modifier.fillMaxWidth()) {
-                        Text("BACK TO MENU", fontWeight = FontWeight.Bold)
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun InGameSettingSwitch(label: String, checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
+private fun SoloHud(round: SoloRound, stale: Boolean, onPause: () -> Unit) {
     Row(
-        Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
+        Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(horizontal = 12.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Text(label, color = Color(0xFFF7F4FF))
-        Switch(checked = checked, onCheckedChange = onCheckedChange)
-    }
-}
-
-@Composable
-private fun InGameVolumeSlider(label: String, value: Float, enabled: Boolean, onValueChange: (Float) -> Unit) {
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Text("$label ${(value * 100).toInt()}%", modifier = Modifier.width(100.dp), color = Color(0xFFB8B2D8))
-        Slider(
-            value = value,
-            onValueChange = onValueChange,
-            enabled = enabled,
-            valueRange = 0f..1f,
-            modifier = Modifier.weight(1f)
-        )
-    }
-}
-
-@Composable
-private fun PauseOverlay(
-    onResume: () -> Unit,
-    onOpenSettings: () -> Unit,
-    onReset: () -> Unit,
-    onExitToLobby: () -> Unit,
-    stats: @Composable () -> Unit
-) {
-    Surface(Modifier.fillMaxSize(), color = Color(0xCC05030E)) {
-        Box(Modifier.fillMaxSize().padding(16.dp), contentAlignment = Alignment.Center) {
-            Surface(
-                shape = RoundedCornerShape(24.dp),
-                color = Color(0xFF15112B),
-                modifier = Modifier.fillMaxWidth(0.72f).border(1.dp, Color(0xFF8B5CFF), RoundedCornerShape(24.dp))
-            ) {
-                Column(
-                    Modifier.verticalScroll(rememberScrollState()).padding(22.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Text("PAUSED", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Black, color = Color(0xFF28F0FF))
-                    stats()
-                    Button(onClick = onResume, modifier = Modifier.fillMaxWidth()) { Text("RESUME") }
-                    Button(onClick = onOpenSettings, modifier = Modifier.fillMaxWidth()) { Text("⚙ SETTINGS") }
-                    TextButton(onClick = onReset) { Text("Restart level") }
-                    TextButton(onClick = onExitToLobby) { Text("Return to lobby") }
-                }
-            }
+        val title = when {
+            stale -> "Waiting for tilt…"
+            round.damageCooldown > 0f -> if (round.checkpoint == null) "Try again" else "Back at checkpoint"
+            round.slowdown > 0f -> "Slowed"
+            round.unlocked && round.level.collectibles.isNotEmpty() -> "Goal open"
+            else -> "${round.levelIndex + 1}  /  ${round.level.name}"
         }
+        Text(title, Modifier.weight(1f), color = if (round.unlocked) NeonGreen else NeonText,
+            fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(formatTime(round.seconds), color = if (round.seconds <= 10) NeonDanger else NeonText,
+            fontSize = 18.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+        Text("♥".repeat(round.health) + "♡".repeat(MAX_HEALTH - round.health),
+            modifier = Modifier.semantics { contentDescription = "${round.health} hearts" },
+            color = NeonDanger, fontSize = 18.sp, maxLines = 1)
+        if (round.level.collectibles.isNotEmpty()) {
+            Text("Keys ${round.keys.size}/${round.level.collectibles.size}", color = NeonYellow,
+                fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+        }
+        round.level.pressureSwitch?.let { plate ->
+            Text(if (round.gateOpen) "Gate open" else "Hold ${(100 * round.hold / plate.holdSeconds).toInt()}%",
+                color = if (round.gateOpen) NeonGreen else NeonYellow,
+                fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+        }
+        TextButton(onClick = onPause) { Text("Pause") }
     }
 }
 
 @Composable
-private fun SensitivitySelector(
+private fun SetupPanel(
+    round: SoloRound,
+    landscape: Boolean,
+    sensorAvailable: Boolean,
+    collecting: Boolean,
+    message: String,
+    pitch: Float,
+    roll: Float,
     sensitivity: Sensitivity,
-    onSensitivityChange: (Sensitivity) -> Unit,
-    compact: Boolean = false
+    onSensitivity: (Sensitivity) -> Unit,
+    onCalibrate: () -> Unit,
+    onBack: () -> Unit,
+    dismissedTutorialIds: Set<String>,
+    onTutorialDismissed: (String) -> Unit
 ) {
-    Column(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(4.dp)
-    ) {
-        if (!compact) {
-            Text("Sensitivity", style = MaterialTheme.typography.labelMedium, color = Color(0xFFB8B2D8))
-        }
-        Surface(shape = RoundedCornerShape(14.dp), color = Color(0xFF211A42)) {
-            Row(
-                modifier = Modifier.padding(3.dp),
-                horizontalArrangement = Arrangement.spacedBy(3.dp)
-            ) {
-                Sensitivity.entries.forEach { option ->
-                    val selected = option == sensitivity
-                    TextButton(
-                        onClick = { onSensitivityChange(option) },
-                        colors = ButtonDefaults.textButtonColors(
-                            containerColor = if (selected) Color(0xFF28F0FF) else Color.Transparent,
-                            contentColor = if (selected) Color(0xFF070516) else Color(0xFFF7F4FF)
-                        ),
-                        shape = RoundedCornerShape(11.dp)
-                    ) {
-                        Text(
-                            if (compact && option == Sensitivity.MEDIUM) "Med" else option.label,
-                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
-                        )
-                    }
-                }
+    val level = round.level
+    val preview: @Composable () -> Unit = {
+        Column(
+            Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                TextButton(onClick = onBack) { Text("‹  Solo") }
+                Spacer(Modifier.weight(1f))
+                Text("LEVEL ${round.levelIndex + 1} / ${GAME_LEVELS.size}   •   ${formatTime(round.seconds)}",
+                    style = MaterialTheme.typography.labelMedium, color = NeonMutedText)
             }
+            Text(level.name, style = MaterialTheme.typography.headlineSmall,
+                fontWeight = FontWeight.Bold, color = NeonText)
+            Text(level.description, style = MaterialTheme.typography.bodyMedium, color = NeonMutedText)
+            SoloBoard(round, Modifier.fillMaxWidth().aspectRatio(1.85f))
         }
     }
-}
-
-@Composable
-private fun LevelBadge(levelName: String, levelIndex: Int) {
-    Surface(shape = RoundedCornerShape(50), color = Color(0xFF211A42)) {
-        Text(
-            "LEVEL ${levelIndex + 1} OF ${GAME_LEVELS.size}  •  ${levelName.uppercase()}",
-            Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
-            style = MaterialTheme.typography.labelMedium,
-            fontWeight = FontWeight.Bold,
-            color = Color(0xFF28F0FF)
-        )
-    }
-}
-
-@Composable
-private fun GameBoardWithResult(
-    level: GameLevel,
-    ballPosition: BallPosition,
-    obstacles: List<Obstacle>,
-    collectedIds: Set<String>,
-    activeCheckpointId: String?,
-    levelElapsedSeconds: Float,
-    damageImmune: Boolean,
-    wallPenaltyActive: Boolean,
-    status: GameStatus,
-    hits: Int,
-    seconds: Int,
-    remainingHealth: Int,
-    levelIndex: Int,
-    onReset: () -> Unit,
-    onNextLevel: () -> Unit,
-    modifier: Modifier = Modifier,
-    levelResult: LevelResult? = null
-) {
-    Box(modifier, contentAlignment = Alignment.Center) {
-            GameBoard(
-                level = level,
-                ballPosition = ballPosition,
-                obstacles = obstacles,
-                collectedIds = collectedIds,
-                goalUnlocked = isGoalUnlocked(level, collectedIds),
-                activeCheckpointId = activeCheckpointId,
-                animationSeconds = levelElapsedSeconds,
-                damageImmune = damageImmune,
-                wallPenaltyActive = wallPenaltyActive,
-                modifier = Modifier.fillMaxSize()
-            )
-            if (status != GameStatus.PLAYING) {
-                Surface(shape = RoundedCornerShape(24.dp), color = Color(0xF215112B), tonalElevation = 8.dp) {
-                    Column(Modifier.padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text(
-                            if (status == GameStatus.WON) "Level complete!" else if (remainingHealth == 0) "No lives left" else "Time's up",
-                            style = MaterialTheme.typography.headlineSmall,
-                            fontWeight = FontWeight.ExtraBold,
-                            color = if (status == GameStatus.WON) Color(0xFF43FF9C) else Color(0xFFFF5370)
-                        )
-                        if (status == GameStatus.WON && levelResult != null) {
-                            Text("${"★".repeat(levelResult.stars)}${"☆".repeat(3 - levelResult.stars)}", style = MaterialTheme.typography.headlineMedium, color = Color(0xFFFFE45E))
-                            Text("${levelResult.score} points", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = Color(0xFF28F0FF))
-                            Text("Time ${formatTime(levelResult.elapsedSeconds)}  •  ${levelResult.remainingHealth}/$MAX_HEALTH health  •  ${levelResult.hits} hits", color = Color(0xFFB8B2D8))
-                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                OutlinedButton(onClick = onReset) { Text("Retry") }
-                                Button(onClick = onNextLevel) { Text(if (levelIndex < GAME_LEVELS.lastIndex) "Next level" else "Level 1") }
+    val controls: @Composable () -> Unit = {
+        Surface(color = NeonSurface, shape = RoundedCornerShape(22.dp)) {
+            Column(
+                Modifier.fillMaxWidth().padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                if (landscape) {
+                    Text(if (round.elapsed > 0) "Resume your run" else "Ready to tilt?",
+                        style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                    Text(if (sensorAvailable) message else "A rotation sensor is required to play.",
+                        color = if (sensorAvailable) NeonMutedText else NeonDanger,
+                        style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.Center)
+                    Button(onClick = onCalibrate, enabled = sensorAvailable && !collecting,
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+                        if (collecting) {
+                            CircularProgressIndicator(Modifier.size(16.dp), color = NeonGreen, strokeWidth = 2.dp)
+                            Spacer(Modifier.width(8.dp))
+                        }
+                        Text(when {
+                            collecting -> "Calibrating…"
+                            round.elapsed > 0 -> "Calibrate and resume"
+                            else -> "Calibrate and start"
+                        }, fontWeight = FontWeight.Bold)
+                    }
+                    if (sensorAvailable) Text("Pitch %.1f°   •   Roll %.1f°".format(pitch, roll),
+                        color = NeonCyan, style = MaterialTheme.typography.labelMedium)
+                } else {
+                    Text("Rotate to landscape", style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold, color = NeonGreen)
+                    Text("Turn your device sideways to calibrate. The timer will wait.",
+                        style = MaterialTheme.typography.bodyMedium, color = NeonMutedText, textAlign = TextAlign.Center)
+                }
+                SensitivityButtons(sensitivity, onSensitivity)
+                // Read and dismiss tips before the clock starts. They never cover the maze.
+                level.tutorialTips.filterNot { it.id in dismissedTutorialIds }.forEach { tip ->
+                    Surface(color = NeonSurfaceBright, shape = RoundedCornerShape(14.dp)) {
+                        Row(Modifier.fillMaxWidth().padding(start = 12.dp, top = 8.dp, bottom = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text(tip.title, color = NeonPurple, style = MaterialTheme.typography.labelMedium)
+                                Text(tip.message, style = MaterialTheme.typography.bodySmall)
                             }
-                        } else {
-                            Text("Try the level again", color = Color(0xFFB8B2D8))
-                            Button(onClick = onReset) { Text("Try again") }
+                            TextButton(onClick = { onTutorialDismissed(tip.id) }) { Text("Got it") }
                         }
                     }
                 }
             }
+        }
+    }
+    if (landscape) {
+        Row(Modifier.fillMaxSize().padding(horizontal = 20.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(24.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.weight(1f).verticalScroll(rememberScrollState())) { preview() }
+            Box(Modifier.weight(1f).verticalScroll(rememberScrollState())) { controls() }
+        }
+    } else {
+        Column(Modifier.widthIn(max = 520.dp).fillMaxWidth().verticalScroll(rememberScrollState()).padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)) {
+            preview()
+            controls()
+        }
     }
 }
 
 @Composable
-private fun GameHeader(
-    levelName: String,
-    levelIndex: Int,
-    statusMessage: String,
-    statusColor: Color,
-    compact: Boolean = false
-) {
-    Surface(
-        shape = RoundedCornerShape(50),
-        color = Color(0xFFE4E9FF)
-    ) {
-        Text(
-            text = "LEVEL ${levelIndex + 1} OF ${GAME_LEVELS.size}  •  ${levelName.uppercase()}",
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = if (compact) 3.dp else 5.dp),
-            style = if (compact) MaterialTheme.typography.labelSmall else MaterialTheme.typography.labelMedium,
-            fontWeight = FontWeight.Bold,
-            color = Color(0xFF3F51C5)
-        )
-    }
-    Spacer(Modifier.height(if (compact) 2.dp else 4.dp))
-    Text(
-        text = "TiltTogether",
-        style = if (compact) MaterialTheme.typography.titleMedium else MaterialTheme.typography.headlineMedium,
-        fontWeight = FontWeight.ExtraBold,
-        color = Color(0xFF162039)
-    )
-    Text(
-        text = statusMessage,
-        style = if (compact) MaterialTheme.typography.bodySmall else MaterialTheme.typography.bodyLarge,
-        color = statusColor,
-        fontWeight = FontWeight.Medium,
-        maxLines = if (compact) 2 else 3
-    )
-}
-
-@Composable
-private fun SensorPanel(
-    rawPitch: Float,
-    rawRoll: Float,
-    sensorAvailable: Boolean,
-    isCalibrated: Boolean,
-    isCalibrating: Boolean,
-    sensitivity: Sensitivity,
-    onCalibrate: () -> Unit,
-    onSensitivityChange: () -> Unit,
-    stacked: Boolean = false
-) {
-    val readings: @Composable () -> Unit = {
-        Column(horizontalAlignment = if (stacked) Alignment.CenterHorizontally else Alignment.Start) {
-            if (!stacked || !isCalibrated) {
-                Text(
-                    text = if (sensorAvailable) {
-                        "Pitch %.1f°  Roll %.1f°".format(rawPitch, rawRoll)
-                    } else {
-                        "Rotation sensor unavailable"
-                    },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = Color(0xFF596377)
-                )
+private fun SensitivityButtons(current: Sensitivity, onChange: (Sensitivity) -> Unit) {
+    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+        Text("Sensitivity", color = NeonMutedText, style = MaterialTheme.typography.labelMedium)
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Sensitivity.entries.forEach { option ->
+                val active = option == current
+                TextButton(
+                    onClick = { onChange(option) },
+                    modifier = Modifier.weight(1f),
+                    contentPadding = PaddingValues(horizontal = 2.dp),
+                    colors = ButtonDefaults.textButtonColors(
+                        containerColor = if (active) NeonPurple else NeonSurfaceBright,
+                        contentColor = if (active) NeonBackground else NeonText
+                    )
+                ) { Text(option.label, fontWeight = FontWeight.Bold) }
             }
-            Text(
-                text = when {
-                    isCalibrating -> "Hold still - calibrating..."
-                    isCalibrated -> "Tilt control active"
-                    else -> "Calibrate before tilting"
-                },
-                style = MaterialTheme.typography.labelMedium,
-                color = if (isCalibrated) Color(0xFF087A4B) else Color(0xFF8A5A00)
+        }
+    }
+}
+
+@Composable
+private fun OverlayPanel(content: @Composable ColumnScope.() -> Unit) {
+    Box(Modifier.fillMaxSize().background(NeonBackground.copy(alpha = 0.76f)).padding(12.dp),
+        contentAlignment = Alignment.Center) {
+        Surface(modifier = Modifier.widthIn(max = 460.dp).fillMaxWidth(),
+            color = NeonSurface, shape = RoundedCornerShape(22.dp)) {
+            Column(
+                Modifier.verticalScroll(rememberScrollState()).padding(18.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                content = content
             )
         }
     }
-    val buttons: @Composable () -> Unit = {
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Button(onClick = onCalibrate, enabled = sensorAvailable && !isCalibrating) {
-                Text(
-                    when {
-                        isCalibrating -> "Calibrating..."
-                        isCalibrated -> "Recalibrate"
-                        else -> "Calibrate"
-                    }
-                )
-            }
-            TextButton(
-                onClick = onSensitivityChange,
-                enabled = !isCalibrating,
-                colors = ButtonDefaults.textButtonColors(contentColor = Color(0xFF3F51C5))
-            ) {
-                Text(if (stacked) sensitivity.label else "Sensitivity: ${sensitivity.label}")
-            }
-        }
-    }
+}
 
-    Surface(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(16.dp),
-        color = Color.White,
-        tonalElevation = 2.dp
-    ) {
-        if (stacked) {
-            Column(
-                modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                readings()
-                Spacer(Modifier.height(2.dp))
-                buttons()
-            }
+@Composable
+private fun ResultPanel(round: SoloRound, onRetry: () -> Unit, onNext: () -> Unit, onExit: () -> Unit) {
+    val won = round.status == GameStatus.WON
+    val last = round.levelIndex == GAME_LEVELS.lastIndex
+    OverlayPanel {
+        Text(when {
+            won && last -> "Solo campaign complete!"
+            won -> "Level complete!"
+            round.health == 0 -> "Out of hearts"
+            else -> "Time’s up"
+        }, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold,
+            color = if (won) NeonGreen else NeonDanger)
+        if (won) {
+            val result = round.result
+            Text("${"★".repeat(result.stars)}${"☆".repeat(3 - result.stars)}   ${result.score} pts",
+                style = MaterialTheme.typography.titleLarge, color = NeonYellow, fontWeight = FontWeight.Bold)
+            Text("${formatTime(result.elapsedSeconds)}   •   ${result.remainingHealth} / $MAX_HEALTH hearts   •   ${result.hits} hits",
+                color = NeonMutedText)
+            if (result.stars < 3) Text(
+                "For 3 stars, finish in ${formatTime(round.level.expertTimeSeconds)} with at least 2 hearts.",
+                style = MaterialTheme.typography.bodySmall, color = NeonMutedText, textAlign = TextAlign.Center)
         } else {
-            Row(
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                readings()
-                buttons()
-            }
+            Text(round.level.description, color = NeonMutedText, textAlign = TextAlign.Center)
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            if (won) {
+                OutlinedButton(onClick = onRetry) { Text("Retry") }
+                Button(onClick = onNext) { Text(if (last) "Play from level 1" else "Next level") }
+            } else Button(onClick = onRetry) { Text("Try again") }
+        }
+        TextButton(onClick = onExit) { Text("Back to solo") }
+    }
+}
+
+@Composable
+private fun PausePanel(round: SoloRound, onResume: () -> Unit, onSettings: () -> Unit,
+                       onRestart: () -> Unit, onExit: () -> Unit) {
+    OverlayPanel {
+        Text("Paused", style = MaterialTheme.typography.headlineSmall,
+            fontWeight = FontWeight.Bold, color = NeonGreen)
+        Text("${round.level.name}   •   ${formatTime(round.seconds)} left   •   ${round.hits} hits",
+            color = NeonText)
+        Text(round.level.description, style = MaterialTheme.typography.bodyMedium,
+            color = NeonMutedText, textAlign = TextAlign.Center)
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Button(onClick = onResume) { Text("Resume") }
+            OutlinedButton(onClick = onSettings) { Text("Settings") }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            TextButton(onClick = onRestart) { Text("Restart level") }
+            TextButton(onClick = onExit) { Text("Back to solo") }
         }
     }
 }
 
 @Composable
-private fun StatsPanel(collisionCount: Int, remainingSeconds: Int, onReset: () -> Unit) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        MetricCard("HITS", collisionCount.toString(), Modifier.weight(1f))
-        Spacer(Modifier.width(8.dp))
-        MetricCard(
-            "TIME",
-            formatTime(remainingSeconds),
-            Modifier.weight(1f),
-            valueColor = if (remainingSeconds <= 10) Color(0xFFB3261E) else Color(0xFF162039)
-        )
-        Spacer(Modifier.width(8.dp))
-        OutlinedButton(
-            onClick = onReset,
-            shape = RoundedCornerShape(12.dp),
-            colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFF3F51C5))
-        ) {
-            Text("Reset")
+private fun SoloSettings(settings: PlayerSettings, onChange: (PlayerSettings) -> Unit,
+                         onRecalibrate: () -> Unit, onBack: () -> Unit) {
+    OverlayPanel {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text("Game settings", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+            Spacer(Modifier.weight(1f))
+            TextButton(onClick = onBack) { Text("Done") }
         }
-    }
-}
-
-@Composable
-private fun MetricCard(
-    label: String,
-    value: String,
-    modifier: Modifier = Modifier,
-    valueColor: Color = Color(0xFF162039)
-) {
-    Surface(
-        modifier = modifier,
-        shape = RoundedCornerShape(12.dp),
-        color = Color.White,
-        tonalElevation = 2.dp
-    ) {
-        Column(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-            Text(label, style = MaterialTheme.typography.labelSmall, color = Color(0xFF7A8499))
-            Text(value, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = valueColor)
+        SensitivityButtons(settings.sensitivity) { onChange(settings.copy(sensitivity = it)) }
+        OutlinedButton(onClick = onRecalibrate) { Text("Recalibrate") }
+        SettingSwitch("Vibration", settings.vibrationEnabled) { onChange(settings.copy(vibrationEnabled = it)) }
+        SettingSwitch("Sound effects  ${(settings.soundVolume * 100).toInt()}%", settings.soundEnabled) {
+            onChange(settings.copy(soundEnabled = it))
         }
-    }
-}
-
-@Composable
-private fun AdaptiveGameBoard(
-    level: GameLevel,
-    ballPosition: BallPosition,
-    modifier: Modifier = Modifier
-) {
-    BoxWithConstraints(modifier = modifier, contentAlignment = Alignment.Center) {
-        val boardSize = minOf(maxWidth, maxHeight)
-        GameBoard(level = level, ballPosition = ballPosition, modifier = Modifier.size(boardSize))
-    }
-}
-
-@Composable
-private fun GameControls(
-    gameStatus: GameStatus,
-    hasNextLevel: Boolean,
-    onReset: () -> Unit,
-    onNextLevel: () -> Unit
-) {
-    when (gameStatus) {
-        GameStatus.PLAYING -> Text(
-            text = "Tilt the phone to move",
-            style = MaterialTheme.typography.labelLarge,
-            fontWeight = FontWeight.SemiBold,
-            color = Color(0xFF596377)
-        )
-        GameStatus.WON -> Button(onClick = onNextLevel) {
-            Text(if (hasNextLevel) "Next level" else "Back to level 1")
+        Slider(settings.soundVolume, { onChange(settings.copy(soundVolume = it)) }, enabled = settings.soundEnabled,
+            modifier = Modifier.semantics { contentDescription = "Sound effects volume" })
+        SettingSwitch("Music  ${(settings.musicVolume * 100).toInt()}%", settings.musicEnabled) {
+            onChange(settings.copy(musicEnabled = it))
         }
-        GameStatus.LOST -> Button(onClick = onReset) { Text("Try again") }
+        Slider(settings.musicVolume, { onChange(settings.copy(musicVolume = it)) }, enabled = settings.musicEnabled,
+            modifier = Modifier.semantics { contentDescription = "Music volume" })
     }
 }
 
-@Preview(showBackground = true, showSystemUi = true)
 @Composable
-private fun GameScreenPreview() {
-    TiltTogetherTheme { GameScreen() }
+private fun SettingSwitch(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text(label, Modifier.weight(1f))
+        Switch(checked, onChange, modifier = Modifier.semantics { contentDescription = label })
+    }
 }

@@ -13,6 +13,10 @@ import android.content.Context
 
 private const val PREFERENCES_NAME = "solo_progress"
 
+// An older save can hold the previous campaign's final index even after its finale was won.
+internal fun restoredUnlock(savedIndex: Int, levels: List<LevelProgress>): Int =
+    maxOf(savedIndex, levels.indexOfLast { it.completed } + 1).coerceIn(levels.indices)
+
 fun recordCompletion(
     progress: GameProgress,
     levelIndex: Int,
@@ -64,14 +68,8 @@ class ProgressRepository(context: Context) {
                 bestStars = preferences.getInt("level_${index}_best_stars", 0).coerceIn(0, 3)
             )
         }
-        val savedUnlockedIndex = preferences.getInt("unlocked_level", 0).coerceIn(GAME_LEVELS.indices)
-        val unlockedFromCompletions = levels.indexOfLast { it.completed }
-            .takeIf { it >= 0 }
-            ?.plus(1)
-            ?.coerceAtMost(GAME_LEVELS.lastIndex)
-            ?: 0
         return GameProgress(
-            unlockedLevelIndex = maxOf(savedUnlockedIndex, unlockedFromCompletions),
+            unlockedLevelIndex = restoredUnlock(preferences.getInt("unlocked_level", 0), levels),
             lastPlayedLevelIndex = preferences.getInt("last_played_level", 0).coerceIn(GAME_LEVELS.indices),
             levels = levels
         )

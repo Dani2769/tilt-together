@@ -22,9 +22,9 @@ internal val PRACTICE_TARGETS = listOf(
     BallPosition(0.38f, 0.30f), BallPosition(0.38f, 0.65f), BallPosition(0.58f, 0.45f)
 )
 internal fun practiceInstruction(step: Int): String = when (step) {
-    0 -> "1/5 • HOST: tilt left/right to the blue target. Guest's axis is temporarily locked."
-    1 -> "2/5 • GUEST: tilt up/down to the blue target. Host's axis is temporarily locked."
-    2 -> "3/5 • BOTH: combine your axes to move diagonally to the blue target."
-    3 -> "4/5 • BOTH: hold the ball on the gold switch for 2 seconds."
-    else -> "5/5 • Gate open! BOTH: guide the ball through to the green goal."
+    0 -> "1/5   Host moves right to the blue target. Guest waits."
+    1 -> "2/5   Guest moves down to the blue target. Host waits."
+    2 -> "3/5   Both steer diagonally to the blue target."
+    3 -> "4/5   Hold the ball on the gold pad for 2 seconds."
+    else -> "5/5   Gate open! Steer to the green ring."
 }

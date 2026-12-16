@@ -49,8 +49,8 @@ internal fun writeCoopFrame(socket: Socket, frame: String) {
 private const val UPDATE_INTERVAL_MS = 33L
 private const val UPDATE_MAX_AGE_NS = 250_000_000L
 private const val FINAL_WRITE_GRACE_MS = 250L
-// Older builds don't recognize the Split Clue course index.
-internal const val COOP_PROTOCOL_VERSION = "12"
+// Team courses shift the bonus indices and add synchronized key-link state.
+internal const val COOP_PROTOCOL_VERSION = "13"
 
 /** Two-player LAN lobby. The simulation and UI never wait for socket writes. */
 class CoopConnection internal constructor(
@@ -75,7 +75,9 @@ class CoopConnection internal constructor(
         @Volatile var closed = false
         @Volatile var peer: Wire? = null
         var engine: CoopRoundEngine? = null
-        var tokenCounter = 0
+        // A new room should not always start with the same puzzle. Subsequent rounds
+        // still advance monotonically and the shared round ID stays fixed during recovery.
+        var tokenCounter = kotlin.random.Random.nextInt(12)
         var hostInput = 0f
         var guestInput = 0f
         var hostInputAt = 0L

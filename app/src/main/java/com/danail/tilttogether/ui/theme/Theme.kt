@@ -6,9 +6,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 
 private val DarkColorScheme = darkColorScheme(
-    primary = NeonCyan,
+    primary = NeonGreen,
     onPrimary = NeonBackground,
-    secondary = NeonPink,
+    secondary = NeonPurple,
     onSecondary = NeonBackground,
     tertiary = NeonYellow,
     background = NeonBackground,
@@ -17,7 +17,16 @@ private val DarkColorScheme = darkColorScheme(
     onSurface = NeonText,
     surfaceVariant = NeonSurfaceBright,
     onSurfaceVariant = NeonMutedText,
-    error = Color(0xFFFF5370)
+    surfaceContainer = NeonSurface,
+    surfaceContainerHigh = NeonSurfaceBright,
+    surfaceContainerHighest = NeonSurfaceBright,
+    primaryContainer = Color(0xFF14443F),
+    onPrimaryContainer = NeonGreen,
+    secondaryContainer = Color(0xFF403671),
+    onSecondaryContainer = NeonText,
+    outline = Color(0xFF8682A9),
+    outlineVariant = NeonStroke,
+    error = NeonDanger
 )
 
 @Composable

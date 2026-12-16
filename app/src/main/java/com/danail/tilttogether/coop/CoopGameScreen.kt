@@ -5,7 +5,9 @@ import com.danail.tilttogether.game.PlayerSettings
 import com.danail.tilttogether.audio.GameAudioController
 import com.danail.tilttogether.audio.GameSound
 import com.danail.tilttogether.data.CoopRecordsRepository
-import com.danail.tilttogether.game.Checkpoint
+import com.danail.tilttogether.game.MAX_HEALTH
+import com.danail.tilttogether.ui.*
+import com.danail.tilttogether.ui.theme.*
 import com.danail.tilttogether.game.GameBoard
 import com.danail.tilttogether.game.Sensitivity
 import com.danail.tilttogether.game.formatTime
@@ -18,13 +20,15 @@ import com.danail.tilttogether.input.angleDelta
 import com.danail.tilttogether.input.processSingleAxisTilt
 import com.danail.tilttogether.input.rememberTiltDisplayRotation
 
-import android.app.Activity
+import androidx.activity.compose.LocalActivity
 import android.content.res.Configuration
 import android.view.WindowManager
 import android.view.HapticFeedbackConstants
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.background
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.*
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
@@ -32,11 +36,15 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -58,7 +66,7 @@ fun CoopGameScreen(connection: CoopConnection, role: CoopRole, round: CoopRoundS
     val horizontalControl = (role == CoopRole.HOST) != round.controlsSwapped
     val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
     val rotation = rememberTiltDisplayRotation()
-    val activity = LocalContext.current as Activity
+    val activity = checkNotNull(LocalActivity.current)
     val records = remember { CoopRecordsRepository(activity.applicationContext) }
     val previousBestScore = rememberSaveable(round.roundId) { records.load(round.levelIndex)?.bestScore ?: -1 }
     LaunchedEffect(round.roundId, round.result) {
@@ -129,11 +137,11 @@ fun CoopGameScreen(connection: CoopConnection, role: CoopRole, round: CoopRoundS
         // and the control watchdog still protect a player who leaves the app.
         onDispose { owner?.lifecycle?.removeObserver(observer) }
     }
-    DisposableEffect(activity) {
+    DisposableEffect(activity, playerSettings.keepScreenAwake) {
         val bars = WindowCompat.getInsetsController(activity.window, activity.window.decorView)
         bars.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
         bars.hide(WindowInsetsCompat.Type.systemBars())
-        activity.window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        if (playerSettings.keepScreenAwake) activity.window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         onDispose {
             bars.show(WindowInsetsCompat.Type.systemBars())
             activity.window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -181,7 +189,7 @@ fun CoopGameScreen(connection: CoopConnection, role: CoopRole, round: CoopRoundS
             }
         }
     }
-    if (landscape && foreground) TiltSensorEffect(
+    if (landscape && foreground && round.phase != CoopPhase.WON && round.phase != CoopPhase.LOST) TiltSensorEffect(
         onAvailabilityChanged = { sensorAvailable = it },
         onCalibrationReading = { pitch, roll, filteredPitch, filteredRoll ->
             if (collecting && foreground && (view.display?.rotation ?: 0) == rotation) {
@@ -198,171 +206,223 @@ fun CoopGameScreen(connection: CoopConnection, role: CoopRole, round: CoopRoundS
             }
         }
     )
-    val askLeave = { connection.suspendRound(round.token); leaveDialog = true }
-    BackHandler(onBack = askLeave)
+
+    val active = round.phase == CoopPhase.PLAYING || round.phase == CoopPhase.COUNTDOWN
+    // Rotation into landscape recreates the activity before the first calibration.
+    // The fresh token is needed, but this is still setup from the players' perspective.
+    val pauseNotice = round.pauseReason?.takeUnless {
+        round.elapsed == 0f && (it == CoopPauseReason.BACKGROUND || it == CoopPauseReason.ORIENTATION)
+    }
+    val axis = if (horizontalControl) "↔  Left / right" else "↕  Up / down"
+    val axisColor = if (horizontalControl) NeonGreen else NeonPurple
+    val objective = teamHint(round, role) ?: when {
+        practice -> practiceInstruction(round.practiceStep)
+        level.pressureSwitch != null && !round.gateOpen -> "Hold still on the gold pad for 2 seconds"
+        isGoalUnlocked(level, round.collectedIds) -> "Reach the green ring"
+        clue != null -> clue
+        else -> "Collect the gold keys"
+    }
+    val calibrated = if (role == CoopRole.HOST) round.hostCalibrated else round.guestCalibrated
+    val partnerReady = if (role == CoopRole.HOST) round.guestCalibrated else round.hostCalibrated
+    var options by remember { mutableStateOf(false) }
+    val askLeave = {
+        if (active) connection.suspendRound(round.token)
+        leaveDialog = true
+    }
+    BackHandler {
+        when {
+            active -> connection.suspendRound(round.token)
+            options -> options = false
+            else -> askLeave()
+        }
+    }
     if (leaveDialog) AlertDialog(onDismissRequest = { leaveDialog = false },
-        title = { Text("Leave co-op?") }, text = { Text("This ends your connection. Your partner will return to the room.") },
+        title = { Text("Leave co-op?") },
+        text = { Text(if (role == CoopRole.HOST) "This closes the room for both players."
+            else "This ends the round and disconnects you from the room.") },
         confirmButton = { TextButton(onClick = onLeave) { Text("Leave") } },
         dismissButton = { TextButton(onClick = { leaveDialog = false }) { Text("Stay") } })
 
-    Column(Modifier.fillMaxSize().background(Color(0xFF09051B)).safeDrawingPadding().padding(8.dp)) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween) {
-            Text(when {
-                practice -> "PRACTICE • No timer • No health loss"
-                splitClue -> "SPLIT CLUE • Hearts ${round.health} • Keys ${round.collectedIds.size}/2"
-                else -> "L${round.levelIndex + 1}  ${formatTime(round.seconds)}   Health ${round.health}   Keys ${round.collectedIds.size}/${level.collectibles.size}   Hits ${round.hits}"
-            }, color = Color.White)
-            TextButton(onClick = askLeave) { Text("Leave") }
-        }
-        if (practice) Text(practiceInstruction(round.practiceStep), color = Color.Cyan,
-            style = MaterialTheme.typography.bodyMedium)
-        if (landscape && clue != null && round.phase in listOf(CoopPhase.COUNTDOWN, CoopPhase.PLAYING)) {
-            Text("Your clue: $clue", color = Color.Cyan, style = MaterialTheme.typography.bodyMedium)
-        }
-        if (!landscape) {
-            Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()),
-                horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-                Text("Rotate your phone", style = MaterialTheme.typography.headlineMedium, color = Color.Cyan)
-                Text("Hold it horizontally to calibrate and play. The round is waiting.", color = Color.White)
+    // Keep essential controls above the fold. Calibration and settings never cover a running board.
+    Box(Modifier.fillMaxSize().arcadeBackground().safeDrawingPadding(), contentAlignment = Alignment.Center) {
+        when {
+            round.phase == CoopPhase.WON || round.phase == CoopPhase.LOST ->
+                TeamResult(round, role, previousBestScore, connection, askLeave)
+            !landscape -> Column(Modifier.widthIn(max = 460.dp).verticalScroll(rememberScrollState()).padding(20.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                Kicker(courseLabel(round.levelIndex), NeonPurple)
+                Text(level.name, fontWeight = FontWeight.Black, style = MaterialTheme.typography.headlineMedium)
+                TeamBoard(round, Modifier.fillMaxWidth().aspectRatio(1.85f))
+                Text("Rotate to landscape", color = NeonGreen, style = MaterialTheme.typography.titleLarge)
+                Text("Hold your device sideways to calibrate. The team timer is paused.",
+                    color = NeonMutedText, textAlign = TextAlign.Center)
+                TextButton(onClick = askLeave) { Text("Leave") }
             }
-        } else BoxWithConstraints(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-            // GameBoard has 12dp padding on every side. Keep its inner canvas exactly 2:1.
-            val boardWidth = minOf(maxWidth, (maxHeight - 24.dp).coerceAtLeast(1.dp) * COOP_ASPECT + 24.dp)
-            val boardHeight = (boardWidth - 24.dp) / COOP_ASPECT + 24.dp
-            GameBoard(level, round.ball, obstacles = obstaclesAt(level, round.elapsed),
-                practiceTarget = if (practice) PRACTICE_TARGETS.getOrNull(round.practiceStep) else null,
-                goalUnlocked = if (practice) round.practiceStep == 4 else isGoalUnlocked(level, round.collectedIds),
-                switchHold = round.switchHold, gateOpen = round.gateOpen,
-                collectedIds = round.collectedIds, activeCheckpointId = round.activeCheckpointId,
-                animationSeconds = round.elapsed, damageImmune = round.damageCooldown > 0f,
-                wallPenaltyActive = round.slowdownRemaining > 0f,
-                modifier = Modifier.size(boardWidth, boardHeight))
-            if (round.phase != CoopPhase.PLAYING) Surface(
-                color = Color(0xF5211A42), shape = MaterialTheme.shapes.large,
-                modifier = Modifier.widthIn(max = 520.dp).fillMaxWidth().heightIn(max = maxHeight)
-            ) {
-                Column(Modifier.verticalScroll(rememberScrollState()).padding(16.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    when (round.phase) {
-                        CoopPhase.CALIBRATING -> {
-                            Text(if (round.pauseReason != null) "Game paused for both players" else "Set up your controls",
-                                style = MaterialTheme.typography.titleMedium, color = Color.White)
-                            round.pauseReason?.let { Text(it.message, color = Color.Cyan) }
-                            if (role == CoopRole.HOST && round.pauseReason != null) {
-                                Button(onClick = { connection.swapControls(round.token) }, enabled = !practice) {
-                                    Text("Swap controls")
-                                }
-                                if (practice) Text("Practice uses fixed control roles.", color = Color.White)
-                            }
-                            Text(when {
-                                practice -> "Practice together"
-                                splitClue -> "Bonus • Split Clue"
-                                else -> "${round.levelIndex + 1}/${COOP_LEVELS.size} • ${level.name} • ${level.difficulty.name}"
-                            }, color = Color.Cyan)
-                            Text(level.description, color = Color.White)
-                            if (clue != null) Text("Your clue: $clue", color = Color.Cyan)
-                            Text(if (horizontalControl) "You steer LEFT / RIGHT" else "You steer UP / DOWN",
-                                style = MaterialTheme.typography.titleLarge, color = Color.Cyan)
-                            CoopSensitivitySelector(sensitivity, enabled = !awaitingCalibrationReset,
-                                onChange = ::changeSensitivity)
-                            Text("Your sensitivity affects only your axis. Changing it requires both players to calibrate again.", color = Color.White)
-                            val calibrated = if (role == CoopRole.HOST) round.hostCalibrated else round.guestCalibrated
-                            Text(if (awaitingCalibrationReset) "Waiting for the shared calibration reset…"
-                                else if (calibrated) "Calibrated. Waiting for your partner…" else calibrationMessage, color = Color.White)
-                            if (!sensorAvailable) Text("Tilt input is unavailable. Use a device with a rotation sensor.", color = Color.Yellow)
-                            if (!calibrated) Button(onClick = {
-                                collecting = true
-                                calibrationMessage = "Calibrating… keep still."
-                            }, enabled = sensorAvailable && !collecting && neutral == null && foreground && !awaitingCalibrationReset) { Text(if (collecting) "Calibrating…" else "Calibrate") }
-                            Text("Both must calibrate. Then a three-second countdown resumes play.", color = Color.White)
-                            CoopAudioSettings(playerSettings, onPlayerSettingsChange,
-                                onPreview = { if (playerSettings.soundEnabled) audio.play(GameSound.KEY, playerSettings.soundVolume) })
-                            if (splitClue) Text("A key won't be collected out of order. Both keys unlock the goal.", color = Color.White)
-                            else if (level.collectibles.isNotEmpty()) Text("Yellow keys unlock the goal. Cyan patrols and red zones cost a heart. Checkpoints save your respawn spot.", color = Color.White)
-                            if (!practice) Text("Three rapid wall hits slow the ball for 1.5 seconds; purple means slowed.", color = Color.White)
-                        }
-                        CoopPhase.COUNTDOWN -> {
+            active -> {
+                Column(Modifier.fillMaxSize()) {
+                    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(horizontal = 12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(when {
+                            round.damageCooldown > 0f -> if (round.activeCheckpointId == null) "Try again" else "Back at checkpoint"
+                            round.slowdownRemaining > 0f -> "Slowed"
+                            else -> level.name
+                        }, Modifier.weight(1f), fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        if (level.timeLimitSeconds > 0) Text(formatTime(round.seconds), fontSize = 18.sp,
+                            fontWeight = FontWeight.Bold, color = if (round.seconds <= 10) NeonDanger else NeonText)
+                        if (!practice) Text("♥".repeat(round.health) + "♡".repeat(MAX_HEALTH - round.health),
+                            Modifier.semantics { contentDescription = "${round.health} hearts" },
+                            color = NeonDanger, fontSize = 18.sp, maxLines = 1)
+                        if (level.collectibles.isNotEmpty()) Text("Keys ${round.collectedIds.size}/${level.collectibles.size}",
+                            color = NeonYellow, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                        val plate = level.pressureSwitch
+                        if (plate != null && !round.gateOpen && round.switchHold > 0f)
+                            Text("${(100 * round.switchHold / plate.holdSeconds).toInt()}%", color = NeonYellow)
+                        TextButton(onClick = { connection.suspendRound(round.token) }) { Text("Pause") }
+                    }
+                    Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                        TeamBoard(round, Modifier.fillMaxSize())
+                        if (round.phase == CoopPhase.COUNTDOWN) Surface(
+                            shape = MaterialTheme.shapes.extraLarge, color = NeonSurface.copy(alpha = .93f)) {
                             Text(ceil(round.countdown.toDouble()).toInt().coerceAtLeast(1).toString(),
-                                style = MaterialTheme.typography.displayLarge, color = Color.Cyan)
-                            Text("Get ready to tilt together", color = Color.White)
+                                Modifier.padding(horizontal = 30.dp, vertical = 10.dp),
+                                style = MaterialTheme.typography.displayLarge, color = NeonGreen, fontWeight = FontWeight.Black)
                         }
-                        CoopPhase.WON, CoopPhase.LOST -> {
-                            Text(if (round.phase == CoopPhase.WON) "Goal reached together!" else if (round.health == 0) "Out of hearts!" else "Time's up!",
-                                style = MaterialTheme.typography.headlineSmall, color = Color.Cyan)
-                            Text(when {
-                                practice -> "Practice complete! Ready for the main courses?"
-                                splitClue && round.phase == CoopPhase.WON -> "You solved Split Clue together."
-                                splitClue -> "Share your clues and try another round."
-                                else -> "${round.hits} hits • ${formatTime(round.seconds)} remaining"
-                            }, color = Color.White)
-                            round.result?.let { result ->
-                                Text("TEAM SCORE ${result.score} • ${"★".repeat(result.stars)}${"☆".repeat(3 - result.stars)}",
-                                    style = MaterialTheme.typography.titleLarge, color = Color.Yellow)
-                                Text("Completed in ${formatTime(result.elapsedSeconds)} • ${result.health} hearts • ${result.hits} collisions", color = Color.White)
-                                Text(when {
-                                    previousBestScore < 0 -> "First team record on this device!"
-                                    result.score > previousBestScore -> "New best team score on this device!"
-                                    result.score == previousBestScore -> "Matched this device's best team score!"
-                                    else -> "This device's best team score: $previousBestScore"
-                                }, color = Color.Cyan)
-                                Text("Stars reward speed, remaining hearts and fewer collisions.", color = Color.White)
-                            }
-                            val lastLevel = round.levelIndex == COOP_LEVELS.lastIndex
-                            if (round.phase == CoopPhase.WON && lastLevel) Text("Final course complete!", color = Color.White)
-                            if (role == CoopRole.HOST) {
-                                if (round.phase == CoopPhase.WON && !splitClue) Button(onClick = connection::nextGame) {
-                                    Text(if (practice) "Start Level 1" else if (lastLevel) "Play from Level 1" else "Next Level")
-                                }
-                                Button(onClick = connection::retryGame) {
-                                    Text(if (splitClue && round.phase == CoopPhase.WON) "Play again" else "Retry")
-                                }
-                                TextButton(onClick = connection::returnToRoom) { Text("Back to Room") }
-                            } else Text("Waiting for the host to choose the next round or return to the room.", color = Color.White)
+                    }
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 5.dp),
+                        horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                        // Read live sensor state only while drawing this indicator. Both axes share a neutral center.
+                        Canvas(Modifier.size(24.dp)) {
+                            val extent = size.minDimension * .36f
+                            val direction = if (horizontalControl) Offset(extent, 0f) else Offset(0f, extent)
+                            drawLine(NeonMutedText, center - direction, center + direction, 2.dp.toPx(), StrokeCap.Round)
+                            drawCircle(axisColor, 3.dp.toPx(), center + direction * (input / sensitivity.speedMultiplier))
                         }
-                        else -> Unit
+                        Text(axis, color = axisColor, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                        Text(objective, Modifier.weight(1f), fontSize = 15.sp, lineHeight = 19.sp,
+                            textAlign = TextAlign.End, fontWeight = FontWeight.SemiBold,
+                            color = if (round.linkRemaining > 0f || clue != null) NeonYellow else NeonText)
                     }
                 }
             }
-        }
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            Text((if (role == CoopRole.HOST) "HOST" else "GUEST") +
-                (if (horizontalControl) " • Left / Right" else " • Up / Down") +
-                when {
-                    practice -> " • Follow the guide above"
-                    round.slowdownRemaining > 0f -> " • SLOWED"
-                    round.activeCheckpointId != null -> " • Checkpoint saved"
-                    else -> if (level.collectibles.isEmpty()) " • Reach the goal" else " • Find both keys"
-                }, color = Color.Cyan)
-            TextButton(onClick = { connection.suspendRound(round.token) },
-                enabled = round.phase in listOf(CoopPhase.PLAYING, CoopPhase.COUNTDOWN)) { Text("Pause / Settings") }
+            else -> Row(Modifier.widthIn(max = 1024.dp).fillMaxSize().padding(horizontal = 16.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(20.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text(level.name, Modifier.weight(1f), style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold)
+                        TextButton(onClick = askLeave) { Text("Leave", color = NeonMutedText) }
+                    }
+                    Text(level.description, style = MaterialTheme.typography.bodyMedium, color = NeonMutedText)
+                    TeamBoard(round, Modifier.fillMaxWidth().aspectRatio(1.85f))
+                    Text(objective, color = NeonYellow, style = MaterialTheme.typography.bodyMedium)
+                }
+                Column(Modifier.weight(1f).verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Panel {
+                        Kicker(if (pauseNotice != null) "TEAM PAUSED" else "${role.name}    /    YOUR AXIS", axisColor)
+                        Text(axis, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleLarge, color = axisColor)
+                        pauseNotice?.let { Text(it.message, style = MaterialTheme.typography.bodyMedium) }
+                        Text(when {
+                            awaitingCalibrationReset -> "Waiting for both controls to reset…"
+                            calibrated -> "Calibrated. Waiting for your partner…"
+                            !sensorAvailable -> "A rotation sensor is required to play."
+                            else -> calibrationMessage
+                        }, color = if (sensorAvailable) NeonText else NeonDanger, style = MaterialTheme.typography.bodyMedium)
+                        if (!calibrated) Action(if (collecting) "Calibrating…" else "Calibrate", {
+                            collecting = true
+                            options = false
+                            calibrationMessage = "Calibrating… keep still."
+                        }, enabled = sensorAvailable && !collecting && neutral == null && foreground && !awaitingCalibrationReset)
+                        Text(if (partnerReady) "Partner ready   ·   3-second countdown after calibration"
+                            else "Both calibrate, then a 3-second countdown begins.", color = NeonMutedText,
+                            style = MaterialTheme.typography.bodySmall)
+                        if (clue != null) Text(clue, color = NeonYellow, fontWeight = FontWeight.Bold)
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        TextButton(onClick = { options = !options }) { Text(if (options) "Hide settings" else "Settings") }
+                        if (role == CoopRole.HOST && round.pauseReason != null && !practice) {
+                            TextButton(onClick = { connection.swapControls(round.token) }) { Text("Swap axes") }
+                        }
+                    }
+                    if (options) {
+                        CoopSensitivitySelector(sensitivity, enabled = !awaitingCalibrationReset, onChange = ::changeSensitivity)
+                        Text("Changing sensitivity resets both calibrations.", color = NeonMutedText,
+                            style = MaterialTheme.typography.bodySmall)
+                        Panel {
+                            AudioOptions(playerSettings, onPlayerSettingsChange)
+                            SettingSwitch("Vibration", playerSettings.vibrationEnabled) {
+                                onPlayerSettingsChange(playerSettings.copy(vibrationEnabled = it))
+                            }
+                            TextButton(onClick = { audio.play(GameSound.KEY, playerSettings.soundVolume) },
+                                enabled = playerSettings.soundEnabled) { Text("Preview sound") }
+                        }
+                    }
+                    if (role == CoopRole.HOST) TextButton(onClick = connection::returnToRoom) { Text("Back to room") }
+                }
+            }
         }
     }
 }
 
 @Composable
-private fun CoopAudioSettings(settings: PlayerSettings, onChange: (PlayerSettings) -> Unit, onPreview: () -> Unit) {
-    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Text("Your audio & vibration", style = MaterialTheme.typography.titleMedium, color = Color.Cyan)
-        Text("These settings apply only to this phone.", color = Color.White)
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            Text("Sound effects", color = Color.White)
-            Switch(settings.soundEnabled, { onChange(settings.copy(soundEnabled = it)) })
+private fun TeamBoard(round: CoopRoundState, modifier: Modifier) {
+    val level = COOP_COURSES[round.levelIndex]
+    val practice = round.levelIndex == COOP_PRACTICE_INDEX
+    BoxWithConstraints(modifier, contentAlignment = Alignment.Center) {
+        val width = minOf(maxWidth, (maxHeight - 24.dp).coerceAtLeast(1.dp) * COOP_ASPECT + 24.dp)
+        val height = (width - 24.dp) / COOP_ASPECT + 24.dp
+        GameBoard(level, round.ball, obstacles = obstaclesAt(level, round.elapsed),
+            practiceTarget = if (practice) PRACTICE_TARGETS.getOrNull(round.practiceStep) else null,
+            goalUnlocked = (level.pressureSwitch == null || round.gateOpen) && isGoalUnlocked(level, round.collectedIds),
+            switchHold = round.switchHold, gateOpen = round.gateOpen,
+            collectedIds = round.collectedIds, activeCheckpointId = round.activeCheckpointId,
+            animationSeconds = round.elapsed, damageImmune = round.damageCooldown > 0f,
+            wallPenaltyActive = round.slowdownRemaining > 0f,
+            modifier = Modifier.size(width, height))
+    }
+}
+
+@Composable
+private fun TeamResult(round: CoopRoundState, role: CoopRole, previousBestScore: Int,
+                       connection: CoopConnection, leave: () -> Unit) {
+    val won = round.phase == CoopPhase.WON
+    val practice = round.levelIndex == COOP_PRACTICE_INDEX
+    val bonus = round.levelIndex == COOP_SPLIT_CLUE_INDEX
+    val last = round.levelIndex == COOP_LEVELS.lastIndex
+    Column(Modifier.widthIn(max = 520.dp).verticalScroll(rememberScrollState()).padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Kicker(COOP_COURSES[round.levelIndex].name.uppercase(), NeonPurple)
+        Text(when {
+            won && practice -> "Practice complete!"
+            won && last -> "Team campaign complete!"
+            won -> "Goal reached together!"
+            round.health == 0 -> "Out of hearts"
+            else -> "Time’s up"
+        }, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold,
+            color = if (won) NeonGreen else NeonDanger)
+        round.result?.let { result ->
+            Text("${"★".repeat(result.stars)}${"☆".repeat(3 - result.stars)}   ${result.score} pts",
+                style = MaterialTheme.typography.titleLarge, color = NeonYellow, fontWeight = FontWeight.Bold)
+            Text("${formatTime(result.elapsedSeconds)}   ·   ${result.health} hearts   ·   ${result.hits} hits")
+            Text(when {
+                previousBestScore < 0 -> "First team record on this device!"
+                result.score > previousBestScore -> "New team best!"
+                result.score == previousBestScore -> "Matched your team best!"
+                else -> "Team best on this device   $previousBestScore pts"
+            }, color = NeonGreen)
         }
-        Text("SFX volume: ${(settings.soundVolume * 100).toInt()}%", color = Color.White)
-        Slider(settings.soundVolume, { onChange(settings.copy(soundVolume = it)) }, enabled = settings.soundEnabled)
-        TextButton(onClick = onPreview, enabled = settings.soundEnabled) { Text("Preview sound") }
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            Text("Background music", color = Color.White)
-            Switch(settings.musicEnabled, { onChange(settings.copy(musicEnabled = it)) })
-        }
-        Text("Music volume: ${(settings.musicVolume * 100).toInt()}%", color = Color.White)
-        Slider(settings.musicVolume, { onChange(settings.copy(musicVolume = it)) }, enabled = settings.musicEnabled)
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            Text("Vibration", color = Color.White)
-            Switch(settings.vibrationEnabled, { onChange(settings.copy(vibrationEnabled = it)) })
-        }
-        Text("Music resumes with the round after both players calibrate.", color = Color.White)
+        if (!won) Text(COOP_COURSES[round.levelIndex].description, color = NeonMutedText, textAlign = TextAlign.Center)
+        if (role == CoopRole.HOST) {
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (won && !bonus) Button(onClick = connection::nextGame) {
+                    Text(if (practice) "Start level 1" else if (last) "Play from level 1" else "Next level")
+                }
+                OutlinedButton(onClick = connection::retryGame) { Text(if (won) "Play again" else "Retry") }
+            }
+            TextButton(onClick = connection::returnToRoom) { Text("Back to room") }
+        } else Text("Waiting for the host to choose the next round.", color = NeonMutedText)
+        TextButton(onClick = leave) { Text("Leave", color = NeonMutedText) }
     }
 }
 
@@ -370,14 +430,11 @@ private fun CoopAudioSettings(settings: PlayerSettings, onChange: (PlayerSetting
 internal fun CoopSensitivitySelector(sensitivity: Sensitivity, enabled: Boolean = true,
                                      onChange: (Sensitivity) -> Unit) {
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        Text("Your sensitivity: ${sensitivity.label}", color = Color.White)
+        Text("Your sensitivity", color = NeonMutedText, style = MaterialTheme.typography.labelMedium)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Sensitivity.entries.forEach { option ->
                 FilterChip(selected = sensitivity == option, enabled = enabled,
-                    onClick = { onChange(option) }, label = { Text(option.label) },
-                    colors = FilterChipDefaults.filterChipColors(
-                        containerColor = Color(0xFF211A42), labelColor = Color.White,
-                        selectedContainerColor = Color(0xFF28F0FF), selectedLabelColor = Color(0xFF09051B)))
+                    onClick = { onChange(option) }, label = { Text(option.label) })
             }
         }
     }

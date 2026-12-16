@@ -10,6 +10,7 @@ import com.danail.tilttogether.data.ProgressRepository
 import com.danail.tilttogether.data.recordCompletion
 import com.danail.tilttogether.game.GameProgress
 import com.danail.tilttogether.solo.GameScreen
+import com.danail.tilttogether.ui.MenuPage
 import com.danail.tilttogether.ui.LobbyScreen
 import com.danail.tilttogether.ui.SettingsScreen
 
@@ -18,6 +19,7 @@ import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.SystemBarStyle
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.WindowInsets
@@ -45,7 +47,8 @@ class MainActivity : ComponentActivity() {
     override fun onStop() { soloMusic.setForeground(false); super.onStop() }
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
+        enableEdgeToEdge(statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT))
         setContent {
             TiltTogetherTheme {
                 val repository = remember { ProgressRepository(applicationContext) }
@@ -53,6 +56,7 @@ class MainActivity : ComponentActivity() {
                 var settings by remember { mutableStateOf(repository.loadSettings()) }
                 var dismissedTutorials by remember { mutableStateOf(repository.loadDismissedTutorials()) }
                 var selectedLevel by rememberSaveable { mutableStateOf<Int?>(null) }
+                var page by rememberSaveable { mutableStateOf(MenuPage.HOME) }
                 var settingsOpen by rememberSaveable { mutableStateOf(false) }
                 var coopRole by rememberSaveable { mutableStateOf<CoopRole?>(null) }
                 SideEffect {
@@ -82,7 +86,8 @@ class MainActivity : ComponentActivity() {
                 }
                 Scaffold(
                     modifier = Modifier.fillMaxSize(),
-                    containerColor = Color(0xFF05030E),
+                    containerColor = Color(0xFF09091C),
+                    contentColor = Color(0xFFF7F6FF),
                     contentWindowInsets = WindowInsets(0)
                 ) { innerPadding ->
                     if (coopRole != null) {
@@ -124,6 +129,8 @@ class MainActivity : ComponentActivity() {
                         )
                     } else if (selectedLevel == null) {
                         LobbyScreen(
+                            page = page,
+                            onPageChange = { page = it },
                             progress = progress,
                             onPlayLevel = { levelIndex ->
                                 val updated = progress.copy(lastPlayedLevelIndex = levelIndex)

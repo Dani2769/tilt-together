@@ -165,9 +165,9 @@ class GameLogicTest {
     }
 
     @Test
-    fun gameProvidesFiveDistinctLevels() {
-        assertEquals(5, GAME_LEVELS.size)
-        assertEquals(5, GAME_LEVELS.map { it.name }.distinct().size)
+    fun gameProvidesEightDistinctLevels() {
+        assertEquals(8, GAME_LEVELS.size)
+        assertEquals(GAME_LEVELS.size, GAME_LEVELS.map { it.name }.distinct().size)
         assertTrue(GAME_LEVELS.all { it.obstacles.isNotEmpty() })
         assertTrue(GAME_LEVELS.all { it.timeLimitSeconds > 0 })
         assertTrue(GAME_LEVELS.all { it.description.isNotBlank() })

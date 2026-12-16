@@ -36,7 +36,7 @@ class CoopPracticeTest {
         assertEquals(MAX_HEALTH, e.state.health)
         assertEquals(0, coopRoundDestination(e.state, true))
         assertEquals(COOP_PRACTICE_INDEX, coopRoundDestination(e.state, false))
-        assertEquals(0, coopRoundDestination(CoopRoundState(1, phase = CoopPhase.WON, levelIndex = 2), true))
+        assertEquals(0, coopRoundDestination(CoopRoundState(1, phase = CoopPhase.WON, levelIndex = COOP_LEVELS.lastIndex), true))
         assertEquals(0, CoopRoundEngine(2, COOP_PRACTICE, COOP_PRACTICE_INDEX).state.practiceStep)
     }
 

@@ -306,6 +306,33 @@ class CoopConnectionTest {
         } }
     }
 
+    @Test fun oneRoomCanStartEveryTeamCourseWithMatchingSnapshotsAndPrivateHints() {
+        CoopConnection().use { host -> CoopConnection().use { guest ->
+            host.host("127.0.0.1")
+            connect(host, guest)
+            for (course in TeamCourse.entries) {
+                val index = COOP_LEVELS.indexOf(course.level)
+                host.selectLevel(index)
+                val selected = awaitState(guest) { it.selectedLevelIndex == index && it.round == null }
+                host.setReady(true)
+                guest.setReady(true)
+                awaitState(host) { it.hostReady && it.guestReady }
+                host.startGame()
+                val received = awaitState(guest) { it.round?.levelIndex == index }.round!!
+                val sent = host.state.value.round!!
+                assertEquals(sent, received)
+                assertEquals(course.level.start, received.ball)
+                val hostHint = teamHint(sent, CoopRole.HOST)
+                val guestHint = teamHint(received, CoopRole.GUEST)
+                assertNotNull(hostHint)
+                assertNotNull(guestHint)
+                if (course == TeamCourse.CROSS_TALK) assertNotEquals(hostHint, guestHint)
+                host.returnToRoom()
+                awaitState(guest) { it.round == null && it.selectionRevision > selected.selectionRevision }
+            }
+        } }
+    }
+
     @Test fun twoPlayersSynchronizeReadyAndCanUnready() {
         CoopConnection().use { host -> CoopConnection().use { guest ->
             host.host("127.0.0.1")

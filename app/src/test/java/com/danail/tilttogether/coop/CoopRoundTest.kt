@@ -46,7 +46,7 @@ class CoopRoundTest {
         COOP_LEVELS.indices.forEach { index ->
             val won = CoopRoundState(10, phase = CoopPhase.WON, levelIndex = index)
             assertEquals(index, coopRoundDestination(won, false))
-            assertEquals((index + 1) % 3, coopRoundDestination(won, true))
+            assertEquals((index + 1) % COOP_LEVELS.size, coopRoundDestination(won, true))
             assertEquals(index, coopRoundDestination(won.copy(phase = CoopPhase.LOST), false))
             assertNull(coopRoundDestination(won.copy(phase = CoopPhase.LOST), true))
             assertNull(coopRoundDestination(won.copy(phase = CoopPhase.PLAYING), false))
@@ -87,8 +87,8 @@ class CoopRoundTest {
         assertEquals(listOf(events.last()), unseenCoopEvents(events, 1, 1))
     }
 
-    @Test fun upgradedCourseCanBeCompletedAtDifferentPatrolPhases() {
-        for (level in COOP_LEVELS) for (wait in listOf(0, 25, 60, 100)) {
+    @Test fun originalRelayLayoutsCanBeCompletedAtDifferentPatrolPhases() {
+        for (level in ORIGINAL_COOP_LEVELS) for (wait in listOf(0, 25, 60, 100)) {
             val engine = playing(level)
             repeat(wait) { engine.tick(0.05f, 0f, 0f) }
             fun go(x: Float, y: Float) {

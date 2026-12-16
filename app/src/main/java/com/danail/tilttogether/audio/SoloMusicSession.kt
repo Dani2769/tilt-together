@@ -25,6 +25,8 @@ internal class SoloMusicSession(private val create: (SoloMusicScene) -> MusicTra
     private var foreground = false
 
     fun select(scene: SoloMusicScene?, enabled: Boolean, volume: Float) {
+        // Compose can reselect the scene at every physics update. Only touch MediaPlayer on changes.
+        if (scene == this.scene && enabled == this.enabled && volume == this.volume) return
         this.scene = scene
         this.enabled = enabled
         this.volume = volume
