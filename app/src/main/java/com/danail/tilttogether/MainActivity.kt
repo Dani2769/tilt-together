@@ -169,6 +169,7 @@ class MainActivity : ComponentActivity() {
                     } else {
                         GameScreen(
                             initialLevelIndex = selectedLevel!!,
+                            progress = progress,
                             initialSensitivity = settings.sensitivity,
                             vibrationEnabled = settings.vibrationEnabled,
                             soundEnabled = settings.soundEnabled,

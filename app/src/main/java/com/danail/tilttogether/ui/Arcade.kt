@@ -37,9 +37,20 @@ internal fun compactGameHud(): Boolean {
     return width < 550 * density.density * density.fontScale
 }
 
+internal fun recordMessage(score: Int, previous: Int, team: Boolean): String {
+    val best = if (team) "team best" else "personal best"
+    return when {
+        previous < 0 -> if (team) "First team record on this device!" else "First clear!"
+        score > previous -> "New $best!   +${score - previous} pts"
+        score == previous -> "Matched your $best!"
+        team -> "Team best on this device   $previous pts"
+        else -> "Personal best   $previous pts"
+    }
+}
+
 /** Keep the buttons in place as the earned stars light up. */
 @Composable
-internal fun RoundAward(stars: Int, score: Int) {
+internal fun RoundAward(stars: Int, score: Int, previousBestScore: Int, team: Boolean) {
     Row(modifier = Modifier.clearAndSetSemantics { contentDescription = "$stars of 3 stars, $score points" },
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
         repeat(3) { i ->
@@ -60,6 +71,9 @@ internal fun RoundAward(stars: Int, score: Int) {
         Text("$score pts", modifier = Modifier.padding(start = 10.dp), color = NeonYellow,
             style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
     }
+    Text(recordMessage(score, previousBestScore, team),
+        color = if (score >= previousBestScore) NeonGreen else NeonMutedText,
+        style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
 }
 
 internal fun Modifier.arcadeBackground() = background(NeonBackground).drawBehind {

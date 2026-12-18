@@ -49,8 +49,8 @@ internal fun writeCoopFrame(socket: Socket, frame: String) {
 private const val UPDATE_INTERVAL_MS = 33L
 private const val UPDATE_MAX_AGE_NS = 250_000_000L
 private const val FINAL_WRITE_GRACE_MS = 250L
-// Team courses shift the bonus indices and add synchronized key-link state.
-internal const val COOP_PROTOCOL_VERSION = "13"
+// Round snapshots now include the two steering meters. No additional messages.
+internal const val COOP_PROTOCOL_VERSION = "14"
 
 /** Two-player LAN lobby. The simulation and UI never wait for socket writes. */
 class CoopConnection internal constructor(
@@ -523,6 +523,7 @@ class CoopConnection internal constructor(
             // gaps wait here without throwing away both players' calibration.
             else if (coopInputsFresh(now, active.hostInputAt, active.guestInputAt))
                 engine.tickPlayerInputs(dt, active.hostInput, active.guestInput)
+            else engine.clearSteering()
         }
         publishRound(active)
         val round = engine.state
@@ -547,7 +548,7 @@ class CoopConnection internal constructor(
         val engine = active.engine ?: return
         if (token != engine.state.token) return
         when (p[0]) {
-            "CAL" -> { active.guestInputAt = System.nanoTime(); engine.calibrate(false, token) }
+            "CAL" -> { active.guestInput = 0f; active.guestInputAt = System.nanoTime(); engine.calibrate(false, token) }
             "SUSPEND" -> engine.suspendRound(reason)
             "INPUT" -> { active.guestInput = value; active.guestInputAt = System.nanoTime() }
         }
@@ -577,7 +578,7 @@ class CoopConnection internal constructor(
         if (state.value.role == CoopRole.HOST) {
             val engine = active.engine ?: return
             when (command) {
-                "CAL" -> { active.hostInputAt = System.nanoTime(); engine.calibrate(true, token) }
+                "CAL" -> { active.hostInput = 0f; active.hostInputAt = System.nanoTime(); engine.calibrate(true, token) }
                 "SUSPEND" -> engine.suspendRound(reason)
                 "INPUT" -> { active.hostInput = value; active.hostInputAt = System.nanoTime() }
             }

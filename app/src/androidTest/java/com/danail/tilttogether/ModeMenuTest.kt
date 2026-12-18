@@ -3,6 +3,7 @@ package com.danail.tilttogether
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -63,6 +64,30 @@ class ModeMenuTest {
             assertEquals(CoopPhase.CALIBRATING, guest.state.value.round?.phase)
             assertEquals(course, guest.state.value.round?.levelIndex)
             assertEquals(0f, guest.state.value.round!!.elapsed, 0f)
+            // Exercise the actual host view with a loopback guest, without moving the test device.
+            val token = host.state.value.round!!.token
+            compose.waitUntil(10_000) { guest.state.value.round?.token == token }
+            host.calibrated(token)
+            guest.calibrated(token)
+            compose.waitUntil(10_000) {
+                host.input(token, 0f)
+                guest.input(token, .7f)
+                host.state.value.round?.steering?.y == .7f
+            }
+            compose.onNodeWithContentDescription("You, left and right").assertIsDisplayed()
+            compose.onNodeWithContentDescription("Partner, up and down").assertIsDisplayed()
+            compose.onNodeWithText("Pause").performClick()
+            compose.waitUntil(10_000) { guest.state.value.round?.phase == CoopPhase.CALIBRATING }
+            compose.onNodeWithText("Partner").assertDoesNotExist()
+            click("Back to room")
+            compose.onNodeWithText("Stay").performClick()
+            compose.onNodeWithText("Calibrate").performScrollTo().assertIsDisplayed()
+            assertEquals(CoopPhase.CALIBRATING, guest.state.value.round?.phase)
+            click("Back to room")
+            compose.onNodeWithText("End round").performClick()
+            compose.waitUntil(10_000) { guest.state.value.round == null }
+            assertEquals(CoopStatus.CONNECTED, guest.state.value.status)
+            assertEquals(CoopStatus.CONNECTED, host.state.value.status)
         }
     }
 

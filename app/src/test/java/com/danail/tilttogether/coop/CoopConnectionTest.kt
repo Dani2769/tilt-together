@@ -2,6 +2,7 @@ package com.danail.tilttogether.coop
 
 import com.danail.tilttogether.audio.GameSound
 import com.danail.tilttogether.game.BallPosition
+import com.danail.tilttogether.game.TiltInput
 
 import java.net.InetAddress
 import java.net.ServerSocket
@@ -266,6 +267,36 @@ class CoopConnectionTest {
             awaitState(guest) { it.round == null }
             assertFalse(guest.state.value.hostReady)
             assertEquals(CoopStatus.CONNECTED, guest.state.value.status)
+        } }
+    }
+
+    @Test fun aMissingGuestSampleClearsBothMetersBeforeTheRoundPauses() {
+        CoopConnection().use { host -> CoopConnection().use { guest ->
+            host.host("127.0.0.1")
+            connect(host, guest)
+            host.setReady(true)
+            guest.setReady(true)
+            awaitState(host) { it.hostReady && it.guestReady }
+            host.startGame()
+            val token = awaitState(guest) { it.round != null }.round!!.token
+            host.calibrated(token)
+            guest.calibrated(token)
+            awaitState(guest) { it.round?.phase == CoopPhase.COUNTDOWN }
+            val expected = TiltInput(.45f, -.85f)
+            val fresh = awaitState(guest) {
+                host.input(token, expected.x)
+                guest.input(token, expected.y)
+                it.round?.steering == expected
+            }.round!!
+            assertEquals(expected.x, fresh.partnerTilt(CoopRole.GUEST)!!, 0f)
+            assertEquals(expected.y, host.state.value.round!!.partnerTilt(CoopRole.HOST)!!, 0f)
+            // Continue sending just the host input. The guest must see the gap before the pause watchdog.
+            val stale = awaitState(guest) {
+                host.input(token, expected.x)
+                it.round?.phase == CoopPhase.COUNTDOWN && it.round.steering == null
+            }.round!!
+            assertEquals(token, stale.token)
+            assertNull(host.state.value.round!!.steering)
         } }
     }
 

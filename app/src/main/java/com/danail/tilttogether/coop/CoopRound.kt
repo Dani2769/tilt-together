@@ -128,16 +128,32 @@ data class CoopRoundState(
     val practiceStep: Int = 0,
     val controlsSwapped: Boolean = false,
     val result: CoopResult? = null,
-    val linkRemaining: Float = 0f
+    val linkRemaining: Float = 0f,
+    // Latest paired steering in board coordinates, before the diagonal speed cap.
+    // Null means we do not have a fresh pair of inputs for the meters.
+    val steering: TiltInput? = null
 ) {
     val seconds get() = ceil(remaining.toDouble()).toInt()
+    internal fun controlsHorizontal(role: CoopRole) = (role == CoopRole.HOST) != controlsSwapped
+    internal fun partnerTilt(role: CoopRole): Float? =
+        if (controlsHorizontal(role)) steering?.y else steering?.x
+
     fun frame(): String = "ROUND $token ${phase.name} ${ball.x} ${ball.y} $remaining $countdown $health $hits ${if (hostCalibrated) 1 else 0} ${if (guestCalibrated) 1 else 0} $elapsed ${collectedIds.sorted().joinToString(",").ifEmpty { "-" }} ${activeCheckpointId ?: "-"} $slowdownRemaining $damageCooldown " +
-        events.joinToString(",") { "${it.id}:${it.token}:${it.sound.name}" }.ifEmpty { "-" } + " $levelIndex $roundId ${pauseReason?.name ?: "-"} $switchHold ${if (gateOpen) 1 else 0} $practiceStep ${if (controlsSwapped) 1 else 0} ${result?.encode() ?: "-"} $linkRemaining"
+        events.joinToString(",") { "${it.id}:${it.token}:${it.sound.name}" }.ifEmpty { "-" } + " $levelIndex $roundId ${pauseReason?.name ?: "-"} $switchHold ${if (gateOpen) 1 else 0} $practiceStep ${if (controlsSwapped) 1 else 0} ${result?.encode() ?: "-"} $linkRemaining " +
+        (steering?.let { "${it.x}:${it.y}" } ?: "-")
 
     companion object {
         fun parse(frame: String): CoopRoundState {
             val p = frame.split(' ')
-            require(p.size == 26 && p[0] == "ROUND")
+            require(p.size == 27 && p[0] == "ROUND")
+            val phase = CoopPhase.valueOf(p[2])
+            val steering = p[26].takeUnless { it == "-" }?.let { pair ->
+                require(phase == CoopPhase.PLAYING || phase == CoopPhase.COUNTDOWN)
+                val values = pair.split(':')
+                require(values.size == 2)
+                fun axis(value: String) = value.toFloat().also { require(it in -1.35f..1.35f) }
+                TiltInput(axis(values[0]), axis(values[1]))
+            }
             val levelIndex = p[17].toInt().also { require(it in COOP_COURSES.indices) }
             val level = COOP_COURSES[levelIndex]
             val result = p[24].takeUnless { it == "-" }?.let(CoopResult::decode)
@@ -182,14 +198,14 @@ data class CoopRoundState(
             }
             require(events.size <= 16 && events.zipWithNext().all { (a, b) -> a.id < b.id })
             return CoopRoundState(
-                p[1].toInt().also { require(it > 0) }, CoopPhase.valueOf(p[2]),
+                p[1].toInt().also { require(it > 0) }, phase,
                 ball, number(5, level.timeLimitSeconds.toFloat()), number(6, 3f),
                 p[7].toInt().also { require(it in 0..MAX_HEALTH) },
                 p[8].toInt().also { require(it >= 0) }, p[9] == "1", p[10] == "1",
                 number(11, if (level.timeLimitSeconds == 0) Float.MAX_VALUE else level.timeLimitSeconds + 1f), keys, checkpoint,
                 number(14, WALL_SLOWDOWN_SECONDS), number(15, DAMAGE_COOLDOWN_SECONDS), events, levelIndex, roundId,
                 p[19].takeUnless { it == "-" }?.let(CoopPauseReason::valueOf), switchHold, gateOpen, practiceStep, p[23] == "1", result,
-                linkRemaining
+                linkRemaining, steering
             )
         }
     }
@@ -227,7 +243,7 @@ internal class CoopRoundEngine(token: Int, private val level: GameLevel = COOP_L
         if (state.phase == CoopPhase.WON || state.phase == CoopPhase.LOST) return
         val fullyCharged = signal != null && state.switchHold == level.pressureSwitch?.holdSeconds
         state = state.copy(token = state.token + 1, phase = CoopPhase.CALIBRATING,
-            hostCalibrated = false, guestCalibrated = false, countdown = 3f, pauseReason = reason,
+            hostCalibrated = false, guestCalibrated = false, countdown = 3f, pauseReason = reason, steering = null,
             switchHold = if (state.gateOpen || fullyCharged) state.switchHold else 0f)
         touching = false
     }
@@ -239,25 +255,31 @@ internal class CoopRoundEngine(token: Int, private val level: GameLevel = COOP_L
         return true
     }
 
+    fun clearSteering() {
+        if (state.steering != null) state = state.copy(steering = null)
+    }
+
     fun tickPlayerInputs(seconds: Float, host: Float, guest: Float) {
         if (state.controlsSwapped) tick(seconds, guest, host) else tick(seconds, host, guest)
     }
 
     fun tick(seconds: Float, horizontal: Float, vertical: Float) {
         if (!seconds.isFinite() || seconds <= 0f || !horizontal.isFinite() || !vertical.isFinite()) return
+        if (state.phase != CoopPhase.COUNTDOWN && state.phase != CoopPhase.PLAYING) return
+        val steering = TiltInput(horizontal.coerceIn(-1.35f, 1.35f), vertical.coerceIn(-1.35f, 1.35f))
         val dt = seconds.coerceAtMost(0.05f)
         if (state.phase == CoopPhase.COUNTDOWN) {
             val previous = ceil(state.countdown.toDouble()).toInt()
             val left = (state.countdown - dt).coerceAtLeast(0f)
-            state = state.copy(countdown = left, phase = if (left == 0f) CoopPhase.PLAYING else CoopPhase.COUNTDOWN)
+            state = state.copy(countdown = left, steering = steering,
+                phase = if (left == 0f) CoopPhase.PLAYING else CoopPhase.COUNTDOWN)
             if (left == 0f) emit(GameSound.GO)
             else if (ceil(left.toDouble()).toInt() < previous) emit(GameSound.COUNTDOWN)
             return
         }
-        if (state.phase != CoopPhase.PLAYING) return
         // Combine the independently controlled axes, then cap diagonal speed.
-        val x = if (practice && state.practiceStep == 1) 0f else horizontal.coerceIn(-1.35f, 1.35f)
-        val y = if (practice && state.practiceStep == 0) 0f else vertical.coerceIn(-1.35f, 1.35f)
+        val x = if (practice && state.practiceStep == 1) 0f else steering.x
+        val y = if (practice && state.practiceStep == 0) 0f else steering.y
         val strength = maxOf(abs(x), abs(y), 0.0001f)
         val scale = maxOf(1f, sqrt(x * x + y * y) / strength)
         // Signal pads read each player's own tilt. Diagonal speed limiting applies only to travel.
@@ -272,6 +294,7 @@ internal class CoopRoundEngine(token: Int, private val level: GameLevel = COOP_L
             // Don't carry a stale move past a respawn or into the next practice lesson.
             if (state.health < before.health || state.practiceStep != before.practiceStep) travel = TiltInput(0f, 0f)
         }
+        state = state.copy(steering = steering.takeIf { state.phase == CoopPhase.PLAYING })
         if (state.phase == CoopPhase.WON && state.result == null) state = state.copy(result = calculateCoopResult(state))
     }
 

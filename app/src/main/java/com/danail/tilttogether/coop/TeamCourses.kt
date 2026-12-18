@@ -214,7 +214,7 @@ internal fun teamHint(round: CoopRoundState, role: CoopRole): String? {
     if (plate != null && !round.gateOpen) {
         if (round.ball != plate.position) return "Dock the ball on the gold pad"
         if (round.switchHold >= plate.holdSeconds) return "Charged! Both return to neutral"
-        val horizontal = (role == CoopRole.HOST) != round.controlsSwapped
+        val horizontal = round.controlsHorizontal(role)
         val direction = SignalCommand(round.roundId).direction(horizontal)
         return "You tilt $direction • Hold together 1s"
     }

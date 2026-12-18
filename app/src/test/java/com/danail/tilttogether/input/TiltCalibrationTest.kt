@@ -9,6 +9,52 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class TiltCalibrationTest {
+    @Test fun oneSecondProgressIsClampedToTheCurrentWindow() {
+        val attempt = TiltCalibration.Attempt(1, startNanos = 5_000_000_000L)
+        assertEquals(0f, attempt.fractionAt(4_999_999_999L), 0f)
+        assertEquals(0.5f, attempt.fractionAt(5_500_000_000L), 0f)
+        assertEquals(1f, attempt.fractionAt(6_000_000_000L), 0f)
+        assertEquals(1f, attempt.fractionAt(7_000_000_000L), 0f)
+    }
+
+    @Test fun calibrationReportsWhyEachFreshWindowIsNeeded() = runBlocking {
+        val calibration = TiltCalibration()
+        val hints = mutableListOf<String>()
+        var count = 0
+        val result = calibration.calibrate(onWaiting = { hints += calibration.statusMessage }) {
+            assertEquals(++count, calibration.attempt!!.number)
+            when (count) {
+                1 -> Unit
+                2 -> repeat(9) { calibration.record(0f, 0f, 0f, 0f) }
+                3 -> repeat(10) { calibration.record(it.toFloat(), 0f, 0f, 0f) }
+                4 -> repeat(10) { calibration.record(0f, 0f, 1f, 0f) }
+                5 -> repeat(10) { calibration.record(0f, 0f, 0f, 0f) }
+                else -> error("The fifth window should have settled")
+            }
+        }
+        assertNeutral(result, 0f, 0f)
+        assertEquals(4, hints.distinct().size)
+        assertTrue(hints[0].contains("motion readings"))
+        assertTrue(hints[1].contains("Too few"))
+        assertTrue(hints[2].contains("moved"))
+        assertTrue(hints[3].contains("Almost ready"))
+        assertNull(calibration.attempt)
+    }
+
+    @Test fun sensorSilenceEndsWithSpecificAdviceAndRetryStartsFresh() = runBlocking {
+        val calibration = TiltCalibration()
+        val initial = calibration.statusMessage
+        assertNull(calibration.calibrate(waitForWindow = {}))
+        assertTrue(calibration.statusMessage.contains("No motion readings"))
+        assertNull(calibration.attempt)
+        val retry = calibration.calibrate(waitForWindow = {
+            assertEquals(initial, calibration.statusMessage)
+            assertEquals(1, calibration.attempt!!.number)
+            repeat(10) { calibration.record(0f, 0f, 0f, 0f) }
+        })
+        assertNeutral(retry, 0f, 0f)
+    }
+
     @Test fun stableWindowSucceedsOnFirstAttempt() = runBlocking {
         val calibration = TiltCalibration()
         var windows = 0
@@ -98,6 +144,7 @@ class TiltCalibrationTest {
             })
         }
         assertTrue(cancelled.exceptionOrNull() is CancellationException)
+        assertNull(calibration.attempt)
 
         val result = calibration.calibrate(waitForWindow = {})
         assertNull(result)

@@ -50,6 +50,8 @@ import androidx.lifecycle.findViewTreeLifecycleOwner
 import kotlinx.coroutines.delay
 import kotlin.math.ceil
 
+private enum class ExitAction { LEAVE, ROOM }
+
 @Composable
 fun CoopGameScreen(connection: CoopConnection, role: CoopRole, round: CoopRoundState,
                    sensitivity: Sensitivity, onSensitivityChange: (Sensitivity) -> Unit,
@@ -59,7 +61,7 @@ fun CoopGameScreen(connection: CoopConnection, role: CoopRole, round: CoopRoundS
     val practice = round.levelIndex == COOP_PRACTICE_INDEX
     val splitClue = round.levelIndex == COOP_SPLIT_CLUE_INDEX
     val clue = if (splitClue) remember(round.roundId, role) { splitCluePuzzle(round.roundId).clueFor(role) } else null
-    val horizontalControl = (role == CoopRole.HOST) != round.controlsSwapped
+    val horizontalControl = round.controlsHorizontal(role)
     val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
     val rotation = rememberTiltDisplayRotation()
     val activity = checkNotNull(LocalActivity.current)
@@ -75,7 +77,7 @@ fun CoopGameScreen(connection: CoopConnection, role: CoopRole, round: CoopRoundS
     var lastFeedbackId by rememberSaveable { mutableIntStateOf(round.events.lastOrNull()?.id ?: 0) }
     var foreground by remember(owner) { mutableStateOf(owner?.lifecycle?.currentState?.isAtLeast(Lifecycle.State.RESUMED) == true) }
     val currentRound by rememberUpdatedState(round)
-    var leaveDialog by remember { mutableStateOf(false) }
+    var pendingExit by remember(round.roundId) { mutableStateOf<ExitAction?>(null) }
     var sensorAvailable by remember { mutableStateOf(false) }
     var neutral by remember(round.token, rotation) { mutableStateOf<NeutralTilt?>(null) }
     var collecting by remember(round.token, rotation) { mutableStateOf(false) }
@@ -141,16 +143,14 @@ fun CoopGameScreen(connection: CoopConnection, role: CoopRole, round: CoopRoundS
     }
     LaunchedEffect(round.token, rotation, landscape, foreground, collecting, awaitingCalibrationReset) {
         if (!collecting || !landscape || !foreground || awaitingCalibrationReset) return@LaunchedEffect
-        val result = calibration.calibrate(onWaiting = {
-            calibrationMessage = "Waiting for a steady hold. Keep your device still."
-        })
+        val result = calibration.calibrate()
         // The connection also rejects a result if the host has already changed tokens.
         if (!collecting || !foreground || awaitingCalibrationReset || currentRound.token != round.token ||
             currentRound.phase != CoopPhase.CALIBRATING || (view.display?.rotation ?: 0) != rotation
         ) return@LaunchedEffect
         collecting = false
         if (result == null) {
-            calibrationMessage = "Could not get steady readings. Hold still and try again."
+            calibrationMessage = calibration.statusMessage
             return@LaunchedEffect
         }
         neutral = result
@@ -211,15 +211,16 @@ fun CoopGameScreen(connection: CoopConnection, role: CoopRole, round: CoopRoundS
     val calibrated = if (role == CoopRole.HOST) round.hostCalibrated else round.guestCalibrated
     val partnerReady = if (role == CoopRole.HOST) round.guestCalibrated else round.hostCalibrated
     var options by remember { mutableStateOf(false) }
-    val askLeave = {
+    fun requestExit(action: ExitAction) {
         // A partner can finish calibrating while this dialog is open. Withdraw
         // our ready state first so the clock can't start behind the dialog.
         if (active || calibrated || collecting || neutral != null) {
             resetLocalControls()
             connection.suspendRound(round.token)
         }
-        leaveDialog = true
+        pendingExit = action
     }
+    val askLeave = { requestExit(ExitAction.LEAVE) }
     BackHandler {
         when {
             active -> connection.suspendRound(round.token)
@@ -227,18 +228,31 @@ fun CoopGameScreen(connection: CoopConnection, role: CoopRole, round: CoopRoundS
             else -> askLeave()
         }
     }
-    if (leaveDialog) AlertDialog(onDismissRequest = { leaveDialog = false },
-        title = { Text("Leave co-op?") },
-        text = { Text(if (role == CoopRole.HOST) "This closes the room for both players."
-            else "This ends the round and disconnects you from the room.") },
-        confirmButton = { TextButton(onClick = onLeave) { Text("Leave") } },
-        dismissButton = { TextButton(onClick = { leaveDialog = false }) { Text("Stay") } })
+    pendingExit?.let { action ->
+        val returning = action == ExitAction.ROOM
+        AlertDialog(onDismissRequest = { pendingExit = null },
+            title = { Text(if (returning) "End this round?" else "Leave co-op?") },
+            text = { Text(when {
+                returning -> "Both players will lose this round’s progress and return to the room together."
+                role == CoopRole.HOST -> "This closes the room for both players."
+                else -> "This ends the round and disconnects you from the room."
+            }) },
+            confirmButton = {
+                TextButton(onClick = {
+                    pendingExit = null
+                    if (returning) connection.returnToRoom() else onLeave()
+                }) { Text(if (returning) "End round" else "Leave", color = NeonDanger) }
+            },
+            dismissButton = { TextButton(onClick = { pendingExit = null }) { Text("Stay") } })
+    }
 
     // Keep essential controls above the fold. Calibration and settings never cover a running board.
     Box(Modifier.fillMaxSize().arcadeBackground().safeDrawingPadding(), contentAlignment = Alignment.Center) {
         when {
-            round.phase == CoopPhase.WON || round.phase == CoopPhase.LOST ->
+            round.phase == CoopPhase.WON || round.phase == CoopPhase.LOST -> {
                 TeamResult(round, role, previousBestScore, connection, records, askLeave)
+                if (round.phase == CoopPhase.WON) VictoryBurst(Modifier.matchParentSize())
+            }
             !landscape -> Column(Modifier.widthIn(max = 460.dp).verticalScroll(rememberScrollState()).padding(20.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 Kicker(courseLabel(round.levelIndex), NeonPurple)
@@ -311,17 +325,22 @@ fun CoopGameScreen(connection: CoopConnection, role: CoopRole, round: CoopRoundS
                                 style = MaterialTheme.typography.displayLarge, color = NeonGreen, fontWeight = FontWeight.Black)
                         }
                     }
-                    Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 5.dp),
-                        horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                        // Read live sensor state only while drawing this indicator. Both axes share a neutral center.
-                        Canvas(Modifier.size(24.dp)) {
-                            val extent = size.minDimension * .36f
-                            val direction = if (horizontalControl) Offset(extent, 0f) else Offset(0f, extent)
-                            drawLine(NeonMutedText, center - direction, center + direction, 2.dp.toPx(), StrokeCap.Round)
-                            drawCircle(axisColor, 3.dp.toPx(), center + direction * (input / sensitivity.speedMultiplier))
+                    Row(Modifier.fillMaxWidth().padding(horizontal = if (compact) 6.dp else 14.dp, vertical = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(if (compact) 6.dp else 14.dp),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        // A guest may also stop receiving snapshots before the host's pause arrives.
+                        var stalled by remember(round.token) { mutableStateOf<CoopRoundState?>(null) }
+                        if (role == CoopRole.GUEST) LaunchedEffect(round.token) {
+                            while (true) {
+                                val snapshot = currentRound
+                                delay(250)
+                                if (snapshot === currentRound) stalled = snapshot
+                            }
                         }
-                        Text(if (!compact) axis else if (horizontalControl) "Left / right" else "Up / down",
-                            color = axisColor, fontWeight = FontWeight.Bold, fontSize = if (compact) 12.sp else 15.sp)
+                        TiltMeter("You", horizontalControl, compact) { input }
+                        TiltMeter("Partner", !horizontalControl, compact) {
+                            if (round === stalled) null else round.partnerTilt(role)
+                        }
                         Text(signal ?: objective, Modifier.weight(1f), fontSize = if (compact) 13.sp else 15.sp, lineHeight = 18.sp,
                             textAlign = TextAlign.End, fontWeight = FontWeight.SemiBold,
                             color = when {
@@ -355,13 +374,15 @@ fun CoopGameScreen(connection: CoopConnection, role: CoopRole, round: CoopRoundS
                             awaitingCalibrationReset -> "Waiting for both controls to reset…"
                             calibrated -> "Calibrated. Waiting for your partner…"
                             !sensorAvailable -> "No motion sensor available. Check your device settings."
+                            collecting -> calibration.statusMessage
                             else -> calibrationMessage
                         }, color = if (sensorAvailable) NeonText else NeonDanger, style = MaterialTheme.typography.bodyMedium)
-                        if (!calibrated) Action(if (collecting) "Calibrating…" else "Calibrate", {
+                        if (collecting) {
+                            CalibrationProgress(calibration, Modifier.heightIn(min = 50.dp))
+                        } else if (!calibrated) Action("Calibrate", {
                             collecting = true
                             options = false
-                            calibrationMessage = "Calibrating… keep still."
-                        }, enabled = sensorAvailable && !collecting && neutral == null && foreground && !awaitingCalibrationReset)
+                        }, enabled = sensorAvailable && neutral == null && foreground && !awaitingCalibrationReset)
                         Text(if (partnerReady) "Partner ready   ·   3-second countdown after calibration"
                             else "Both calibrate, then a 3-second countdown begins.", color = NeonMutedText,
                             style = MaterialTheme.typography.bodySmall)
@@ -386,8 +407,33 @@ fun CoopGameScreen(connection: CoopConnection, role: CoopRole, round: CoopRoundS
                                 enabled = playerSettings.soundEnabled) { Text("Preview sound") }
                         }
                     }
-                    if (role == CoopRole.HOST) TextButton(onClick = connection::returnToRoom) { Text("Back to room") }
+                    if (role == CoopRole.HOST) TextButton(onClick = { requestExit(ExitAction.ROOM) }) { Text("Back to room") }
                 }
+            }
+        }
+    }
+}
+
+/** Both gauges use the same scale, even if the players chose different sensitivities. */
+@Composable
+private fun TiltMeter(label: String, horizontal: Boolean, compact: Boolean, readTilt: () -> Float?) {
+    val color = if (horizontal) NeonGreen else NeonPurple
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+        Text(label, color = color, fontWeight = FontWeight.Bold,
+            fontSize = if (compact) 12.sp else 14.sp, maxLines = 1)
+        Canvas(Modifier.size(if (compact) 24.dp else 28.dp).semantics {
+            contentDescription = if (horizontal) "$label, left and right" else "$label, up and down"
+        }) {
+            val extent = size.minDimension * .36f
+            val direction = if (horizontal) Offset(extent, 0f) else Offset(0f, extent)
+            val value = readTilt()
+            drawLine(NeonMutedText.copy(alpha = .55f), center - direction, center + direction,
+                2.dp.toPx(), StrokeCap.Round)
+            if (value != null) {
+                val dot = center + direction * (value / Sensitivity.HIGH.speedMultiplier).coerceIn(-1f, 1f)
+                drawLine(color, center, dot, 2.5.dp.toPx(), StrokeCap.Round)
+                drawCircle(color, 5.dp.toPx(), dot, alpha = .2f)
+                drawCircle(color, 3.dp.toPx(), dot)
             }
         }
     }
@@ -435,14 +481,8 @@ private fun TeamResult(round: CoopRoundState, role: CoopRole, previousBestScore:
         }, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold,
             color = if (won) NeonGreen else NeonDanger)
         round.result?.let { result ->
-            RoundAward(result.stars, result.score)
+            RoundAward(result.stars, result.score, previousBestScore, team = true)
             Text("${formatTime(result.elapsedSeconds)}   ·   ${result.health} hearts   ·   ${result.hits} hits")
-            Text(when {
-                previousBestScore < 0 -> "First team record on this device!"
-                result.score > previousBestScore -> "New team best!"
-                result.score == previousBestScore -> "Matched your team best!"
-                else -> "Team best on this device   $previousBestScore pts"
-            }, color = NeonGreen)
             if (result.stars < 3) {
                 val target = teamExpertTime(COOP_LEVELS[round.levelIndex].timeLimitSeconds)
                 Text("For 3 stars, finish in ${formatTime(target)} with all 3 hearts and at most 5 hits.",

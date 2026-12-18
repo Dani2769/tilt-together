@@ -50,7 +50,7 @@ fun tiltDisplacement(input: TiltInput, speed: Float, seconds: Float, aspectRatio
 }
 
 fun stableCalibrationAngle(samples: List<Float>): Float? {
-    if (samples.size < 10 || samples.any { !it.isFinite() }) return null
+    if (samples.size < MIN_CALIBRATION_SAMPLES || samples.any { !it.isFinite() }) return null
     val reference = samples.first()
     val offsets = samples.map { angleDelta(it, reference) }
     if (offsets.max() - offsets.min() > 2f) return null
