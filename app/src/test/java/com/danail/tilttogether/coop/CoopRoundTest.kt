@@ -259,6 +259,34 @@ class CoopRoundTest {
         assertEquals(won, engine.state)
     }
 
+    @Test fun respawnStopsTheCurrentMoveWithoutFreezingTheClock() {
+        val level = basicLevel.copy(hazards = listOf(
+            HazardZone("edge", Obstacle(0.120f, 0.4f, 0.18f, 0.6f))))
+        val engine = playing(level)
+        val before = engine.state
+        engine.tick(0.05f, 1f, 0f)
+        assertEquals(MAX_HEALTH - 1, engine.state.health)
+        assertEquals(level.start, engine.state.ball)
+        assertEquals(before.elapsed + 0.05f, engine.state.elapsed, 0.00001f)
+    }
+
+    @Test fun timeoutWinsOverAMoveIntoTheGoalOnTheLastStep() {
+        val level = basicLevel.copy(timeLimitSeconds = 1, goal = BallPosition(0.123f, 0.50f))
+        val engine = CoopRoundEngine(1, level)
+        engine.calibrate(true, 1)
+        engine.calibrate(false, 1)
+        repeat(62) { if (engine.state.phase == CoopPhase.COUNTDOWN) engine.tick(0.05f, 0f, 0f) }
+        repeat(199) { engine.tick(0.005f, 0f, 0f) }
+        assertEquals(CoopPhase.PLAYING, engine.state.phase)
+        engine.tick(0.005f, 1f, 0f)
+        assertEquals(CoopPhase.LOST, engine.state.phase)
+        assertEquals(0f, engine.state.remaining, 0f)
+        assertEquals(1f, engine.state.elapsed, 0f)
+        assertEquals(level.start, engine.state.ball)
+        assertEquals(GameSound.GAME_OVER, engine.state.events.last().sound)
+        assertNull(engine.state.result)
+    }
+
     @Test fun timeoutAndWireValidation() {
         val engine = playing()
         repeat(2000) { engine.tick(0.05f, 0f, 0f) }

@@ -40,7 +40,7 @@ fun LobbyScreen(
     progress: GameProgress,
     onPlayLevel: (Int) -> Unit,
     onOpenSettings: () -> Unit,
-    onHostGame: () -> Unit,
+    onHostGame: (Int) -> Unit,
     onJoinGame: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -195,9 +195,14 @@ private fun SoloMenu(progress: GameProgress, play: (Int) -> Unit) {
 }
 
 @Composable
-private fun TeamMenu(host: () -> Unit, join: () -> Unit) {
+private fun TeamMenu(host: (Int) -> Unit, join: () -> Unit) {
     val context = LocalContext.current
-    val records = remember { CoopRecordsRepository(context) }
+    val records = remember(context) {
+        val repository = CoopRecordsRepository(context)
+        COOP_LEVELS.indices.associateWith { repository.load(it) }
+    }
+    val cleared = records.values.filterNotNull()
+    val next = records.entries.firstOrNull { it.value == null }?.key ?: 0
     Panel(stroke = NeonPurple.copy(alpha = .55f)) {
         Kicker("LOCAL WI-FI", NeonPurple)
         Text("One ball, one axis each", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
@@ -205,7 +210,7 @@ private fun TeamMenu(host: () -> Unit, join: () -> Unit) {
             color = NeonMutedText, style = MaterialTheme.typography.bodyMedium)
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
-                Action("Host game", host)
+                Action("Host game", { host(next) })
                 Text("↔   Left / right", Modifier.padding(top = 6.dp), color = NeonGreen)
             }
             Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -215,16 +220,24 @@ private fun TeamMenu(host: () -> Unit, join: () -> Unit) {
         }
     }
     Kicker("COURSE GUIDE   /   TEAM RECORDS")
-    var expanded by rememberSaveable { mutableIntStateOf(COOP_PRACTICE_INDEX) }
+    if (cleared.isNotEmpty()) Text(
+        "${cleared.size} of ${COOP_LEVELS.size} cleared   ·   ★ ${cleared.sumOf { it.bestStars }} / ${COOP_LEVELS.size * 3}",
+        color = NeonYellow, style = MaterialTheme.typography.labelLarge)
+    var expanded by rememberSaveable {
+        mutableIntStateOf(if (cleared.isEmpty()) COOP_PRACTICE_INDEX else next)
+    }
     courseOrder.forEach { i ->
         val course = COOP_COURSES[i]
-        val record = remember(i) { records.load(i) }
+        val record = records[i]
         Surface(onClick = { expanded = if (expanded == i) -1 else i }, color = NeonSurface,
             modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(18.dp),
             border = BorderStroke(1.dp, if (expanded == i) NeonPurple else NeonStroke)) {
             Column(Modifier.padding(15.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 if (expanded == i) {
                     CourseBrief(course, courseLabel(i), NeonPurple, record?.summary())
+                    OutlinedButton(onClick = { host(i) }, modifier = Modifier.fillMaxWidth()) {
+                        Text(if (i == COOP_PRACTICE_INDEX) "Host practice" else "Host this course")
+                    }
                 } else Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(if (i in COOP_LEVELS.indices) "${i+1}   " else "✦   ", color = NeonPurple)
                     Text(course.name, Modifier.weight(1f), fontWeight = FontWeight.Bold)

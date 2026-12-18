@@ -1,5 +1,7 @@
 package com.danail.tilttogether.ui
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -9,18 +11,56 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.danail.tilttogether.game.GameLevel
 import com.danail.tilttogether.game.formatTime
 import com.danail.tilttogether.ui.theme.*
+
+@Composable
+internal fun compactGameHud(): Boolean {
+    val width = LocalWindowInfo.current.containerSize.width
+    val density = LocalDensity.current
+    return width < 550 * density.density * density.fontScale
+}
+
+/** Keep the buttons in place as the earned stars light up. */
+@Composable
+internal fun RoundAward(stars: Int, score: Int) {
+    Row(modifier = Modifier.clearAndSetSemantics { contentDescription = "$stars of 3 stars, $score points" },
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        repeat(3) { i ->
+            val earned = i < stars
+            val reveal = remember(stars, score) { Animatable(0f) }
+            if (earned) LaunchedEffect(reveal) {
+                reveal.animateTo(1f, tween(durationMillis = 280, delayMillis = i * 140))
+            }
+            Text(if (earned) "★" else "☆", modifier = Modifier.graphicsLayer {
+                if (earned) {
+                    alpha = reveal.value
+                    scaleX = .55f + .45f * reveal.value
+                    scaleY = scaleX
+                    rotationZ = -24f * (1f - reveal.value)
+                }
+            }, fontSize = 27.sp, lineHeight = 32.sp, color = if (earned) NeonYellow else NeonMutedText)
+        }
+        Text("$score pts", modifier = Modifier.padding(start = 10.dp), color = NeonYellow,
+            style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+    }
+}
 
 internal fun Modifier.arcadeBackground() = background(NeonBackground).drawBehind {
     drawRect(Brush.radialGradient(listOf(Color(0xFF25204F), Color.Transparent),

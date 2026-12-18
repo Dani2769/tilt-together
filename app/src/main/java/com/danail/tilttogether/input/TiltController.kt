@@ -21,6 +21,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalView
 import kotlin.math.abs
+import kotlin.math.atan2
 import kotlin.math.pow
 import kotlin.math.sign
 import kotlin.math.sqrt
@@ -124,6 +125,26 @@ fun averageAngles(angles: List<Float>): Float {
     return Math.toDegrees(kotlin.math.atan2(averageSin, averageCos)).toFloat()
 }
 
+/**
+ * Gravity points along the last row of Android's rotation matrix. Rotate that row
+ * into display coordinates before taking pitch and roll. Heading is irrelevant.
+ */
+internal fun gravityTilt(x: Float, y: Float, z: Float, rotation: Int): NeutralTilt? {
+    val normSquared = x * x + y * y + z * z
+    if (!normSquared.isFinite() || normSquared < 1f) return null
+    val screenX: Float
+    val screenY: Float
+    when (rotation) {
+        Surface.ROTATION_90 -> { screenX = -y; screenY = x }
+        Surface.ROTATION_180 -> { screenX = -x; screenY = -y }
+        Surface.ROTATION_270 -> { screenX = y; screenY = -x }
+        else -> { screenX = x; screenY = y }
+    }
+    val pitch = atan2(-screenY, sqrt(screenX * screenX + z * z))
+    val roll = atan2(-screenX, z)
+    return NeutralTilt(Math.toDegrees(pitch.toDouble()).toFloat(), Math.toDegrees(roll.toDouble()).toFloat())
+}
+
 @Composable
 internal fun rememberTiltDisplayRotation(): Int {
     val view = LocalView.current
@@ -159,7 +180,6 @@ internal fun TiltSensorEffect(
 
     DisposableEffect(view) {
         val sensorManager = view.context.getSystemService(Context.SENSOR_SERVICE) as SensorManager
-        val rotationSensor = sensorManager.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR)
         val listener = object : SensorEventListener {
             private val rotationMatrix = FloatArray(9)
             private val remappedMatrix = FloatArray(9)
@@ -170,18 +190,27 @@ internal fun TiltSensorEffect(
             private var lastRotation: Int? = null
 
             override fun onSensorChanged(event: SensorEvent) {
-                SensorManager.getRotationMatrixFromVector(rotationMatrix, event.values)
                 val rotation = view.display?.rotation ?: Surface.ROTATION_0
-                val (axisX, axisY) = when (rotation) {
-                    Surface.ROTATION_90 -> SensorManager.AXIS_Y to SensorManager.AXIS_MINUS_X
-                    Surface.ROTATION_180 -> SensorManager.AXIS_MINUS_X to SensorManager.AXIS_MINUS_Y
-                    Surface.ROTATION_270 -> SensorManager.AXIS_MINUS_Y to SensorManager.AXIS_X
-                    else -> SensorManager.AXIS_X to SensorManager.AXIS_Y
+                val pitch: Float
+                val roll: Float
+                if (event.sensor.type == Sensor.TYPE_GRAVITY || event.sensor.type == Sensor.TYPE_ACCELEROMETER) {
+                    val g = event.values
+                    val tilt = gravityTilt(g[0], g[1], g[2], rotation) ?: return
+                    pitch = tilt.pitch
+                    roll = tilt.roll
+                } else {
+                    SensorManager.getRotationMatrixFromVector(rotationMatrix, event.values)
+                    val (axisX, axisY) = when (rotation) {
+                        Surface.ROTATION_90 -> SensorManager.AXIS_Y to SensorManager.AXIS_MINUS_X
+                        Surface.ROTATION_180 -> SensorManager.AXIS_MINUS_X to SensorManager.AXIS_MINUS_Y
+                        Surface.ROTATION_270 -> SensorManager.AXIS_MINUS_Y to SensorManager.AXIS_X
+                        else -> SensorManager.AXIS_X to SensorManager.AXIS_Y
+                    }
+                    if (!SensorManager.remapCoordinateSystem(rotationMatrix, axisX, axisY, remappedMatrix)) return
+                    SensorManager.getOrientation(remappedMatrix, orientation)
+                    pitch = Math.toDegrees(orientation[1].toDouble()).toFloat()
+                    roll = Math.toDegrees(orientation[2].toDouble()).toFloat()
                 }
-                if (!SensorManager.remapCoordinateSystem(rotationMatrix, axisX, axisY, remappedMatrix)) return
-                SensorManager.getOrientation(remappedMatrix, orientation)
-                val pitch = Math.toDegrees(orientation[1].toDouble()).toFloat()
-                val roll = Math.toDegrees(orientation[2].toDouble()).toFloat()
                 if (!pitch.isFinite() || !roll.isFinite()) return
                 // Never smooth an angle in one screen coordinate frame into another.
                 if (!hasReading || lastRotation != rotation) {
@@ -200,8 +229,14 @@ internal fun TiltSensorEffect(
             override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
         }
 
-        currentOnAvailabilityChanged(rotationSensor != null &&
-            sensorManager.registerListener(listener, rotationSensor, SensorManager.SENSOR_DELAY_GAME))
+        // Cheaper phones sometimes provide just the accelerometer. Stop after
+        // the first successful registration so only one stream drives the game.
+        val registered = intArrayOf(Sensor.TYPE_ROTATION_VECTOR, Sensor.TYPE_GAME_ROTATION_VECTOR,
+            Sensor.TYPE_GRAVITY, Sensor.TYPE_ACCELEROMETER).any { type ->
+            val sensor = sensorManager.getDefaultSensor(type) ?: return@any false
+            sensorManager.registerListener(listener, sensor, SensorManager.SENSOR_DELAY_GAME)
+        }
+        currentOnAvailabilityChanged(registered)
         onDispose { sensorManager.unregisterListener(listener) }
     }
 }

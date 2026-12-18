@@ -15,12 +15,14 @@ data class CoopResult(val score: Int, val stars: Int, val elapsedSeconds: Int, v
     }
 }
 
+internal fun teamExpertTime(limit: Int) = (limit * 65) / 100
+
 internal fun calculateCoopResult(round: CoopRoundState): CoopResult? {
     if (round.phase != CoopPhase.WON || round.levelIndex !in COOP_LEVELS.indices) return null
     val limit = COOP_LEVELS[round.levelIndex].timeLimitSeconds
     val elapsed = ceil(round.elapsed.toDouble()).toInt().coerceIn(0, limit)
     val stars = when {
-        elapsed <= limit * 0.65f && round.health == MAX_HEALTH && round.hits <= 5 -> 3
+        elapsed <= teamExpertTime(limit) && round.health == MAX_HEALTH && round.hits <= 5 -> 3
         elapsed <= limit * 0.85f && round.health >= 2 && round.hits <= 15 -> 2
         else -> 1
     }

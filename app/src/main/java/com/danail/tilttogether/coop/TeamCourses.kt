@@ -11,6 +11,7 @@ import com.danail.tilttogether.game.MovingObstacle
 import com.danail.tilttogether.game.Obstacle
 import com.danail.tilttogether.game.PressureSwitch
 import com.danail.tilttogether.game.TiltInput
+import com.danail.tilttogether.game.collectibleIdsAt
 import kotlin.math.abs
 import kotlin.math.ceil
 
@@ -158,16 +159,51 @@ internal class SignalCommand(roundId: Int) {
         else -> if (y > 0) "DOWN" else "UP"
     }
 
+    fun matchesDirection(horizontal: Boolean, value: Float): Boolean =
+        value * (if (horizontal) x else y) >= 0.12f
+
+    fun isNeutral(value: Float): Boolean = abs(value) < 0.06f
+
     fun charge(state: CoopRoundState, input: TiltInput, plate: PressureSwitch, dt: Float): CoopRoundState {
         val charged = state.switchHold >= plate.holdSeconds
         val hold = when {
             charged -> plate.holdSeconds
-            input.x * x >= 0.12f && input.y * y >= 0.12f -> (state.switchHold + dt).coerceAtMost(plate.holdSeconds)
+            matchesDirection(true, input.x) && matchesDirection(false, input.y) ->
+                plate.advanceHold(state.switchHold, dt)
             else -> 0f
         }
         // Release only after both ease off, so the charging gesture can't launch the ball into danger.
-        val release = charged && abs(input.x) < 0.06f && abs(input.y) < 0.06f
+        val release = charged && isNeutral(input.x) && isNeutral(input.y)
         return state.copy(ball = plate.position, switchHold = hold, gateOpen = release)
+    }
+}
+
+/** Show both players that they touched a key out of sequence, without revealing the answer. */
+internal fun touchesWrongKey(round: CoopRoundState): Boolean {
+    if (round.phase != CoopPhase.PLAYING) return false
+    val level = COOP_COURSES[round.levelIndex]
+    if (round.collectedIds.size >= level.collectibles.size) return false
+    val wanted = when {
+        teamCourseAt(round.levelIndex) == TeamCourse.CROSS_TALK ->
+            cornerKey(round.roundId, round.collectedIds.size).id
+        round.levelIndex == COOP_SPLIT_CLUE_INDEX ->
+            splitCluePuzzle(round.roundId).availableKeyId(round.collectedIds)
+        else -> return false
+    }
+    return collectibleIdsAt(round.ball, level, COOP_ASPECT).any { it != wanted && it !in round.collectedIds }
+}
+
+/** Confirm the local gesture as soon as it matches, even before the partner is ready. */
+internal fun signalFeedback(round: CoopRoundState, horizontal: Boolean, value: Float): String? {
+    val plate = teamCourseAt(round.levelIndex)?.level?.pressureSwitch ?: return null
+    if (round.gateOpen || round.ball != plate.position || round.phase != CoopPhase.PLAYING) return null
+    val signal = SignalCommand(round.roundId)
+    return when {
+        round.switchHold >= plate.holdSeconds ->
+            if (signal.isNeutral(value)) "You're centered • Wait for your partner" else "Charged! Return to neutral"
+        !signal.matchesDirection(horizontal, value) -> "Tilt ${signal.direction(horizontal)} • Hold for 1s"
+        round.switchHold > 0f -> "Both on target • Keep holding"
+        else -> "Hold ${signal.direction(horizontal)} • Waiting for your partner"
     }
 }
 

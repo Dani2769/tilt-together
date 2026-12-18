@@ -10,6 +10,32 @@ import kotlin.math.abs
 import kotlin.math.sqrt
 
 class TiltRegressionTest {
+    @Test fun gravityFallbackTracksTheSameTiltInBothLandscapeDirections() {
+        // A right tilt with the top edge raised, in all four display rotations.
+        val samples = listOf(
+            gravityTilt(-3f, 2f, 9f, 0),
+            gravityTilt(2f, 3f, 9f, 1),
+            gravityTilt(3f, -2f, 9f, 2),
+            gravityTilt(-2f, -3f, 9f, 3)
+        )
+        val flat = gravityTilt(0f, 0f, 9.81f, 0)!!
+        assertEquals(0f, flat.pitch, .001f)
+        assertEquals(0f, flat.roll, .001f)
+        for (tilt in samples.filterNotNull()) {
+            assertEquals(-11.905f, tilt.pitch, .01f)
+            assertEquals(18.435f, tilt.roll, .01f)
+            val input = processTilt(tilt.pitch, tilt.roll).input
+            assertTrue(input.x > 0f && input.y > 0f)
+        }
+        assertEquals(4, samples.filterNotNull().size)
+    }
+
+    @Test fun invalidGravityReadingsCannotMoveTheBallOrCalibrate() {
+        assertNull(gravityTilt(0f, 0f, 0f, 0))
+        assertNull(gravityTilt(Float.NaN, 1f, 9f, 1))
+        assertNull(gravityTilt(1f, 9f, Float.POSITIVE_INFINITY, 2))
+    }
+
     @Test fun calibratedAnglesCrossBoundaryWithoutSuddenMovement() {
         assertEquals(2f, angleDelta(-179f, 179f), 0.001f)
         assertEquals(-2f, angleDelta(179f, -179f), 0.001f)

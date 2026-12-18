@@ -56,6 +56,7 @@ private fun wifiAddresses(context: Context): List<String> {
 @Composable
 fun CoopLobbyScreen(
     role: CoopRole,
+    hostCourse: Int,
     connection: CoopConnection,
     onBack: () -> Unit,
     sensitivity: Sensitivity = Sensitivity.MEDIUM,
@@ -177,7 +178,7 @@ fun CoopLobbyScreen(
         error = null
         if (discoveryRequested) discovering = true
         else runCatching {
-            if (host) connection.host(hostAddress.trim())
+            if (host) connection.host(hostAddress.trim(), hostCourse)
             else connection.join(hostAddress.trim(), port.toIntOrNull() ?: 0, code)
         }.onFailure { error = it.message ?: "Check the room details." }
     }
@@ -204,6 +205,8 @@ fun CoopLobbyScreen(
         Panel {
             Kicker(if (host) "HOST    /    LEFT & RIGHT" else "GUEST    /    UP & DOWN", if (host) NeonGreen else NeonPurple)
             if (host) {
+                Text(COOP_COURSES[hostCourse].name, style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold)
                 Text("Create a room on your Wi-Fi and give the six-digit code to your partner.")
                 if (addresses.isEmpty()) Text("Connect to Wi-Fi, then refresh your address.", color = NeonYellow)
                 addresses.forEach { address ->

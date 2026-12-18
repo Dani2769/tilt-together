@@ -33,7 +33,10 @@ import com.danail.tilttogether.audio.GameSound
 import com.danail.tilttogether.audio.SoloMusicScene
 import com.danail.tilttogether.game.*
 import com.danail.tilttogether.input.*
+import com.danail.tilttogether.ui.RoundAward
+import com.danail.tilttogether.ui.compactGameHud
 import com.danail.tilttogether.ui.theme.*
+import kotlin.math.ceil
 
 // Only serializable gameplay values cross an Activity recreation. Always obtain a new neutral hold.
 private val roundSaver = mapSaver<SoloRound>(
@@ -66,6 +69,7 @@ private val roundSaver = mapSaver<SoloRound>(
 )
 
 private const val HOLD_STILL = "Hold your device at a comfortable angle and keep it still."
+private const val READY_SECONDS = 2
 
 @Composable
 fun GameScreen(
@@ -95,6 +99,7 @@ fun GameScreen(
     }
     var paused by remember { mutableStateOf(false) }
     var settingsOpen by remember { mutableStateOf(false) }
+    var confirmExit by remember { mutableStateOf(false) }
     var sensitivity by remember { mutableStateOf(initialSensitivity) }
     val settings = PlayerSettings(sensitivity, vibrationEnabled, soundEnabled, soundVolume, musicEnabled, musicVolume)
     val context = LocalContext.current.applicationContext
@@ -134,7 +139,13 @@ fun GameScreen(
     LaunchedEffect(rotation, landscape) { round = round.interrupted() }
     if (foreground && landscape && round.status == GameStatus.PLAYING) {
         TiltSensorEffect(
-            onAvailabilityChanged = { sensorAvailable = it },
+            onAvailabilityChanged = { available ->
+                sensorAvailable = available
+                if (!available) {
+                    neutral = null
+                    collecting = false
+                }
+            },
             onReading = { p, r ->
                 pitch = p
                 roll = r
@@ -163,8 +174,9 @@ fun GameScreen(
         val result = calibration.calibrate(onWaiting = {
             calibrationMessage = "Almost there. Keep still for one second."
         })
-        if (!collecting || !foreground || (view.display?.rotation ?: 0) != rotation) return@LaunchedEffect
+        if (!collecting || !foreground) return@LaunchedEffect
         collecting = false
+        if ((view.display?.rotation ?: 0) != rotation) return@LaunchedEffect
         if (result == null) {
             calibrationMessage = "Couldn't get a steady reading. Hold still and retry."
         } else {
@@ -172,37 +184,66 @@ fun GameScreen(
             staleInput = false
             paused = false
             settingsOpen = false
-            playSound(GameSound.GO)
         }
     }
 
     val running = landscape && foreground && shouldRunTimer(round.status, neutral != null, paused)
+    // A retry or resume keeps the calibrated angle. Give the player a moment to
+    // return to it after tapping a button, before the ball or the clock moves.
+    var countdown by remember(running, neutral, round.levelIndex) {
+        mutableIntStateOf(if (running) READY_SECONDS else 0)
+    }
     SideEffect { onMusicSceneChange(if (running) SoloMusicScene.GAME else SoloMusicScene.MENU) }
     val onComplete by rememberUpdatedState(onLevelCompleted)
     LaunchedEffect(running, neutral, round.levelIndex) {
         if (!running) return@LaunchedEffect
         val hold = neutral ?: return@LaunchedEffect
+        val start = System.nanoTime()
         var previous = withFrameNanos { it }
+        var readyTime = READY_SECONDS.toFloat()
+        playSound(GameSound.COUNTDOWN)
         var horizontal = false
         var vertical = false
         while (foreground && !paused && round.status == GameStatus.PLAYING && neutral == hold) {
             val now = withFrameNanos { it }
-            if (!foreground || paused || (view.display?.rotation ?: 0) != rotation) break
+            if (!foreground || paused || neutral !== hold) break
+            if ((view.display?.rotation ?: 0) != rotation) {
+                round = round.interrupted()
+                neutral = null
+                break
+            }
             val dt = (now - previous) / 1_000_000_000f
             previous = now
             // A frozen sensor must not drive the ball or use up time.
-            val age = System.nanoTime() - lastReading
+            val sensorNow = System.nanoTime()
+            val age = sensorNow - lastReading
             if (age > 250_000_000L) {
                 if (!staleInput) round = round.interrupted()
                 staleInput = true
-                if (age > 3_000_000_000L) {
+                // The sensor is deliberately unregistered on the result screen. A
+                // long wait before Retry must not count towards a sensor timeout.
+                if (age > 3_000_000_000L && sensorNow - start > 3_000_000_000L) {
                     neutral = null
                     calibrationMessage = "Tilt readings stopped. Calibrate to continue."
                     break
                 }
                 continue
             }
-            staleInput = false
+            if (staleInput) {
+                staleInput = false
+                horizontal = false
+                vertical = false
+                continue
+            }
+            if (countdown > 0) {
+                readyTime = (readyTime - dt.coerceIn(0f, .25f)).coerceAtLeast(0f)
+                val tick = ceil(readyTime).toInt()
+                if (tick != countdown) {
+                    countdown = tick
+                    playSound(if (tick == 0) GameSound.GO else GameSound.COUNTDOWN)
+                }
+                continue
+            }
             val processed = processTilt(angleDelta(pitch, hold.pitch), angleDelta(roll, hold.roll),
                 horizontal, vertical)
             horizontal = processed.horizontalActive
@@ -221,14 +262,27 @@ fun GameScreen(
         paused = false
         settingsOpen = false
     }
+    fun requestExit() {
+        if (round.elapsed > 0 && round.status == GameStatus.PLAYING) {
+            collecting = false
+            confirmExit = true
+        } else onExitToLobby()
+    }
     BackHandler {
         when {
             settingsOpen -> settingsOpen = false
             paused -> paused = false
             running -> pause()
-            else -> onExitToLobby()
+            else -> requestExit()
         }
     }
+    if (confirmExit) AlertDialog(
+        onDismissRequest = { confirmExit = false },
+        title = { Text("Leave this run?") },
+        text = { Text("You’ll start ${round.level.name} from the beginning next time. Your best scores are safe.") },
+        confirmButton = { TextButton(onClick = onExitToLobby) { Text("Leave run", color = NeonDanger) } },
+        dismissButton = { TextButton(onClick = { confirmExit = false }) { Text("Keep playing") } }
+    )
     Box(
         modifier.fillMaxSize().background(Brush.verticalGradient(listOf(NeonSurface, NeonBackground)))
             .safeDrawingPadding(),
@@ -245,14 +299,23 @@ fun GameScreen(
                 round, landscape, sensorAvailable, collecting, calibrationMessage, pitch, roll,
                 sensitivity, onSensitivity = { sensitivity = it; onSensitivityChanged(it) },
                 onCalibrate = { calibrationMessage = HOLD_STILL; collecting = true },
-                onBack = onExitToLobby,
+                onBack = ::requestExit,
                 dismissedTutorialIds = dismissedTutorialIds,
                 onTutorialDismissed = onTutorialDismissed
             )
             else -> {
                 Column(Modifier.fillMaxSize()) {
                     SoloHud(round, staleInput, ::pause)
-                    SoloBoard(round, Modifier.weight(1f).fillMaxWidth())
+                    Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                        SoloBoard(round, Modifier.fillMaxSize())
+                        if (countdown > 0 && !staleInput && !paused) {
+                            Surface(shape = RoundedCornerShape(22.dp), color = NeonSurface.copy(alpha = .94f)) {
+                                Text("Get ready   $countdown", Modifier.padding(horizontal = 24.dp, vertical = 12.dp),
+                                    style = MaterialTheme.typography.headlineSmall,
+                                    fontWeight = FontWeight.Bold, color = NeonGreen)
+                            }
+                        }
+                    }
                 }
                 if (paused && settingsOpen) {
                     SoloSettings(
@@ -270,7 +333,7 @@ fun GameScreen(
                         onBack = { settingsOpen = false }
                     )
                 } else if (paused) PausePanel(round, { paused = false }, { settingsOpen = true },
-                    ::restart, onExitToLobby)
+                    ::restart, ::requestExit)
             }
         }
     }
@@ -301,9 +364,25 @@ private fun SoloBoard(round: SoloRound, modifier: Modifier = Modifier) {
 
 @Composable
 private fun SoloHud(round: SoloRound, stale: Boolean, onPause: () -> Unit) {
+    val compact = compactGameHud()
+    val keys = round.level.collectibles.takeIf { it.isNotEmpty() }?.let {
+        "Keys ${round.keys.size}/${it.size}"
+    }
+    val gate = round.level.pressureSwitch?.let { plate ->
+        when {
+            round.gateOpen -> "Gate open"
+            round.hold > 0f -> "Hold ${(100 * round.hold / plate.holdSeconds).toInt()}%"
+            else -> "Find gold pad"
+        }
+    }
+    val objective = when {
+        keys == null -> gate
+        gate == null -> keys
+        else -> "$keys   ·   $gate"
+    }
     Row(
-        Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(horizontal = 12.dp),
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(horizontal = if (compact) 6.dp else 12.dp),
+        horizontalArrangement = Arrangement.spacedBy(if (compact) 6.dp else 12.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         val title = when {
@@ -313,22 +392,23 @@ private fun SoloHud(round: SoloRound, stale: Boolean, onPause: () -> Unit) {
             round.unlocked && round.level.collectibles.isNotEmpty() -> "Goal open"
             else -> "${round.levelIndex + 1}  /  ${round.level.name}"
         }
-        Text(title, Modifier.weight(1f), color = if (round.unlocked) NeonGreen else NeonText,
-            fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Column(Modifier.weight(1f)) {
+            Text(title, color = if (round.unlocked) NeonGreen else NeonText,
+                fontSize = 14.sp, lineHeight = 18.sp, fontWeight = FontWeight.SemiBold,
+                maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (compact && objective != null) Text(objective, color = NeonYellow,
+                fontSize = 12.sp, lineHeight = 16.sp, fontWeight = FontWeight.SemiBold,
+                maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
         Text(formatTime(round.seconds), color = if (round.seconds <= 10) NeonDanger else NeonText,
             fontSize = 18.sp, fontWeight = FontWeight.Bold, maxLines = 1)
         Text("♥".repeat(round.health) + "♡".repeat(MAX_HEALTH - round.health),
             modifier = Modifier.semantics { contentDescription = "${round.health} hearts" },
             color = NeonDanger, fontSize = 18.sp, maxLines = 1)
-        if (round.level.collectibles.isNotEmpty()) {
-            Text("Keys ${round.keys.size}/${round.level.collectibles.size}", color = NeonYellow,
-                fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
-        }
-        round.level.pressureSwitch?.let { plate ->
-            Text(if (round.gateOpen) "Gate open" else "Hold ${(100 * round.hold / plate.holdSeconds).toInt()}%",
-                color = if (round.gateOpen) NeonGreen else NeonYellow,
-                fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
-        }
+        if (!compact && keys != null) Text(keys, color = NeonYellow,
+            fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+        if (!compact && gate != null) Text(gate, color = if (round.gateOpen) NeonGreen else NeonYellow,
+            fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
         TextButton(onClick = onPause) { Text("Pause") }
     }
 }
@@ -377,7 +457,7 @@ private fun SetupPanel(
                 if (landscape) {
                     Text(if (round.elapsed > 0) "Resume your run" else "Ready to tilt?",
                         style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                    Text(if (sensorAvailable) message else "A rotation sensor is required to play.",
+                    Text(if (sensorAvailable) message else "No motion sensor available. Check your device settings.",
                         color = if (sensorAvailable) NeonMutedText else NeonDanger,
                         style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.Center)
                     Button(onClick = onCalibrate, enabled = sensorAvailable && !collecting,
@@ -397,7 +477,7 @@ private fun SetupPanel(
                 } else {
                     Text("Rotate to landscape", style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.Bold, color = NeonGreen)
-                    Text("Turn your device sideways to calibrate. The timer will wait.",
+                    Text("Turn your device sideways to calibrate. If needed, enable auto-rotate or exit split screen. The timer will wait.",
                         style = MaterialTheme.typography.bodyMedium, color = NeonMutedText, textAlign = TextAlign.Center)
                 }
                 SensitivityButtons(sensitivity, onSensitivity)
@@ -483,8 +563,7 @@ private fun ResultPanel(round: SoloRound, onRetry: () -> Unit, onNext: () -> Uni
             color = if (won) NeonGreen else NeonDanger)
         if (won) {
             val result = round.result
-            Text("${"★".repeat(result.stars)}${"☆".repeat(3 - result.stars)}   ${result.score} pts",
-                style = MaterialTheme.typography.titleLarge, color = NeonYellow, fontWeight = FontWeight.Bold)
+            RoundAward(result.stars, result.score)
             Text("${formatTime(result.elapsedSeconds)}   •   ${result.remainingHealth} / $MAX_HEALTH hearts   •   ${result.hits} hits",
                 color = NeonMutedText)
             if (result.stars < 3) Text(

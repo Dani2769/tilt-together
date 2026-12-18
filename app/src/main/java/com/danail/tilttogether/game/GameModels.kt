@@ -29,7 +29,14 @@ data class HazardZone(val id: String, val bounds: Obstacle)
 data class Checkpoint(val id: String, val position: BallPosition)
 
 data class PressureSwitch(val position: BallPosition, val gate: Obstacle,
-                          val radius: Float = 0.085f, val holdSeconds: Float = 2f)
+                          val radius: Float = 0.085f, val holdSeconds: Float = 2f) {
+    // Repeated small physics steps can leave the timer a few microseconds
+    // short, causing a release at exactly one second to cancel a valid signal.
+    internal fun advanceHold(previous: Float, dt: Float): Float {
+        val next = previous + dt
+        return if (next >= holdSeconds - .00001f) holdSeconds else next
+    }
+}
 
 data class TutorialTip(val id: String, val title: String, val message: String)
 

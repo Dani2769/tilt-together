@@ -30,7 +30,9 @@ internal data class SoloRound(
     val seconds get() = ceil(level.timeLimitSeconds - elapsed).toInt().coerceAtLeast(0)
     val gateOpen get() = level.pressureSwitch?.let { hold >= it.holdSeconds } == true
     val unlocked get() = (level.pressureSwitch == null || gateOpen) && isGoalUnlocked(level, keys)
-    val result get() = calculateLevelResult(level, seconds, health, hits)
+    // The HUD rounds up to show the last playable second. Score only full seconds
+    // left, so finishing just after an expert or par deadline cannot earn that star.
+    val result get() = calculateLevelResult(level, (level.timeLimitSeconds - elapsed).toInt(), health, hits)
 
     fun interrupted() = copy(hold = if (gateOpen) hold else 0f, touching = false)
 
@@ -46,18 +48,23 @@ internal data class SoloRound(
         val duration = dt.coerceAtMost(0.25f)
         val steps = ceil(duration / 0.02f).toInt()
         var next = this
+        var travel = input
         repeat(steps) {
             val time = next.elapsed + duration / steps
             if (time >= level.timeLimitSeconds) {
                 sound(GameSound.GAME_OVER)
                 return next.copy(elapsed = level.timeLimitSeconds.toDouble(), status = GameStatus.LOST)
             }
+            val previousHealth = next.health
             next = next.copy(
                 elapsed = time,
                 slowdown = (next.slowdown - duration / steps).coerceAtLeast(0f),
                 damageCooldown = (next.damageCooldown - duration / steps).coerceAtLeast(0f)
-            ).move(duration / steps, input, sensitivity, sound)
+            ).move(duration / steps, travel, sensitivity, sound)
             if (next.status != GameStatus.PLAYING) return next
+            // Consume the rest of a slow frame without replaying a pre-impact
+            // steering command at the new spawn point.
+            if (next.health < previousHealth) travel = TiltInput(0f, 0f)
         }
         return next
     }
@@ -94,7 +101,7 @@ internal data class SoloRound(
             val y = next.ball.y - plate.position.y
             val radius = plate.radius - BALL_RADIUS
             val inside = x * x + y * y <= radius * radius
-            next = next.copy(hold = if (inside) (hold + dt).coerceAtMost(plate.holdSeconds) else 0f)
+            next = next.copy(hold = if (inside) plate.advanceHold(hold, dt) else 0f)
             if (next.gateOpen && !next.unlocked) sound(GameSound.GO)
         }
 

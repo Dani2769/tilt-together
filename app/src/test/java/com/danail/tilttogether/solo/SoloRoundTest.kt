@@ -70,6 +70,15 @@ class SoloRoundTest {
         assertTrue(open.copy(ball = entry).advance(.2f, right, Sensitivity.MEDIUM).ball.x > plate.gate.left)
     }
 
+    @Test fun aSlowFrameAfterDamageDoesNotSteerAwayFromTheRespawn() {
+        val hit = SoloRound(5, ball = BallPosition(.31f, .60f), checkpoint = "stillwater-crossing")
+        val reset = hit.advance(.25f, right, Sensitivity.HIGH)
+        assertEquals(2, reset.health)
+        assertEquals(.25, reset.elapsed, .00001)
+        assertEquals(hit.level.checkpoints.single().position, reset.ball)
+        assertTrue(reset.advance(.02f, right, Sensitivity.HIGH).ball.x > reset.ball.x)
+    }
+
     @Test fun damageReturnsToCheckpointWithoutLosingEarnedProgress() {
         val start = SoloRound(5, ball = BallPosition(.31f, .60f), keys = setOf("stillwater-key"),
             checkpoint = "stillwater-crossing", hold = 2f)
@@ -83,6 +92,18 @@ class SoloRoundTest {
         assertEquals(GameStatus.LOST, start.copy(health = 1).advance(.02f, still, Sensitivity.MEDIUM).status)
     }
 
+    @Test fun twoSecondsOnThePadOpensTheGateAtCommonFrameRates() {
+        val plate = requireNotNull(GAME_LEVELS[5].pressureSwitch)
+        for (fps in listOf(50, 60, 90, 120)) {
+            var round = SoloRound(5, ball = plate.position)
+            repeat(2 * fps - 1) { round = round.advance(1f / fps, still, Sensitivity.MEDIUM) }
+            assertFalse("Opened early at $fps fps", round.gateOpen)
+            round = round.advance(1f / fps, still, Sensitivity.MEDIUM)
+            assertTrue("Still locked at $fps fps", round.gateOpen)
+            assertEquals(plate.holdSeconds, round.interrupted().hold, 0f)
+        }
+    }
+
     @Test fun timeoutIsTerminalAndCannotBeResetByInterruptions() {
         val sounds = mutableListOf<GameSound>()
         var round = SoloRound(0, elapsed = GAME_LEVELS[0].timeLimitSeconds - .09)
@@ -93,6 +114,20 @@ class SoloRoundTest {
         assertEquals(0, round.seconds)
         assertEquals(listOf(GameSound.GAME_OVER), sounds)
         assertEquals(round, round.advance(.1f, right, Sensitivity.MEDIUM))
+    }
+
+    @Test fun starDeadlinesUseActualFinishTimeWhileTheHudShowsTheLastPlayableSecond() {
+        val win = SoloRound(0, status = GameStatus.WON)
+        val expert = win.level.expertTimeSeconds.toDouble()
+        val par = win.level.parTimeSeconds.toDouble()
+        assertEquals(3, win.copy(elapsed = expert).result.stars)
+        assertEquals(2, win.copy(elapsed = expert + .01).result.stars)
+        assertEquals(2, win.copy(elapsed = par).result.stars)
+        assertEquals(1, win.copy(elapsed = par + .01).result.stars)
+        val lastMoment = win.copy(elapsed = win.level.timeLimitSeconds - .01)
+        assertEquals(1, lastMoment.seconds)
+        assertEquals(0, lastMoment.result.remainingSeconds)
+        assertEquals(win.level.timeLimitSeconds, lastMoment.result.elapsedSeconds)
     }
 
     private val still = TiltInput(0f, 0f)

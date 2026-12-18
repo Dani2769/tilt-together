@@ -7,6 +7,34 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class TeamCoursesTest {
+    @Test fun wrongKeyHintOnlyAppearsForAnUncollectedOutOfSequenceKey() {
+        val start = playing(TeamCourse.CROSS_TALK).state
+        val right = cornerKey(start.roundId, 0)
+        val wrong = cornerKey(start.roundId, 1)
+        assertFalse(touchesWrongKey(start.copy(ball = right.position)))
+        assertTrue(touchesWrongKey(start.copy(ball = wrong.position)))
+        assertFalse(touchesWrongKey(start.copy(ball = wrong.position, phase = CoopPhase.CALIBRATING)))
+        assertFalse(touchesWrongKey(start.copy(ball = right.position, collectedIds = setOf(right.id))))
+        assertTrue(touchesWrongKey(CoopRoundState(token = 1, phase = CoopPhase.PLAYING,
+            levelIndex = COOP_SPLIT_CLUE_INDEX, ball = COOP_SPLIT_CLUE.collectibles.first().position)))
+        assertFalse(touchesWrongKey(playing(TeamCourse.FLASH_RUN).state))
+    }
+
+    @Test fun eachPlayerCanTellWhenTheirTiltAndReleaseAreAccepted() {
+        val start = playing(TeamCourse.SIGNAL_LOCK).state
+        val pad = TeamCourse.SIGNAL_LOCK.level.pressureSwitch!!
+        val docked = start.copy(ball = pad.position)
+        assertNull(signalFeedback(start, true, .5f))
+        assertTrue(signalFeedback(docked, true, .1f)!!.startsWith("Tilt RIGHT"))
+        assertTrue(signalFeedback(docked, true, .15f)!!.startsWith("Hold RIGHT"))
+        assertTrue(signalFeedback(docked, false, -.15f)!!.startsWith("Hold UP"))
+        assertTrue(signalFeedback(docked.copy(switchHold = .5f), false, -.15f)!!.startsWith("Both"))
+        val charged = docked.copy(switchHold = pad.holdSeconds)
+        assertTrue(signalFeedback(charged, true, .08f)!!.contains("neutral"))
+        assertTrue(signalFeedback(charged, true, .05f)!!.contains("centered"))
+        assertNull(signalFeedback(charged.copy(gateOpen = true), true, .0f))
+    }
+
     private fun playing(course: TeamCourse, roundId: Int = 1): CoopRoundEngine {
         val engine = CoopRoundEngine(roundId, course.level, COOP_LEVELS.indexOf(course.level))
         engine.calibrateAndStart()
@@ -75,6 +103,24 @@ class TeamCoursesTest {
         assertTrue(state.gateOpen)
         assertEquals(dock.position, state.ball)
         assertEquals(state, CoopRoundState.parse(state.frame()))
+    }
+
+    @Test fun signalPadReadsEachPlayersOwnTiltBeforeLimitingDiagonalSpeed() {
+        val level = TeamCourse.SIGNAL_LOCK.level
+        val pad = level.pressureSwitch!!
+        val e = CoopRoundEngine(1, level.copy(start = pad.position), COOP_LEVELS.indexOf(level))
+        e.calibrateAndStart()
+        // Both inputs clear 0.12 individually. A speed-limited diagonal would shrink each to 0.106.
+        repeat(19) { e.tickPlayerInputs(0.05f, 0.15f, -0.15f) }
+        assertTrue(e.state.switchHold < pad.holdSeconds)
+        e.tickPlayerInputs(0.05f, 0.15f, -0.15f)
+        assertEquals(pad.holdSeconds, e.state.switchHold, 0f)
+        // Conversely, two 0.07 tilts must not be mistaken for two neutral inputs.
+        e.tickPlayerInputs(0.05f, 0.07f, -0.07f)
+        assertFalse(e.state.gateOpen)
+        e.tickPlayerInputs(0.05f, 0f, 0f)
+        assertTrue(e.state.gateOpen)
+        assertEquals(pad.position, e.state.ball)
     }
 
     @Test fun allSignalDirectionsWorkAfterSwappingAtTheDock() {

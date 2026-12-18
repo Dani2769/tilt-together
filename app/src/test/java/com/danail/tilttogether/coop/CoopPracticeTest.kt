@@ -40,6 +40,15 @@ class CoopPracticeTest {
         assertEquals(0, CoopRoundEngine(2, COOP_PRACTICE, COOP_PRACTICE_INDEX).state.practiceStep)
     }
 
+    @Test fun finishingHorizontalLessonStopsExactlyAtTheTarget() {
+        val e = engine()
+        repeat(40) {
+            if (e.state.practiceStep == 0) e.tickPlayerInputs(0.05f, 1.35f, 0f)
+        }
+        assertEquals(1, e.state.practiceStep)
+        assertEquals(PRACTICE_TARGETS.first(), e.state.ball)
+    }
+
     @Test fun isolatedAxesAndUnlimitedTime() {
         val e = engine()
         repeat(8000) { e.tick(0.05f, 0f, 1f) }

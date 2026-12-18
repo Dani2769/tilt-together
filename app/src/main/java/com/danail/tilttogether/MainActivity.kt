@@ -14,6 +14,7 @@ import com.danail.tilttogether.ui.MenuPage
 import com.danail.tilttogether.ui.LobbyScreen
 import com.danail.tilttogether.ui.SettingsScreen
 
+import android.content.pm.ActivityInfo
 import android.os.Bundle
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
@@ -26,6 +27,10 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.material3.Scaffold
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -59,21 +64,35 @@ class MainActivity : ComponentActivity() {
                 var page by rememberSaveable { mutableStateOf(MenuPage.HOME) }
                 var settingsOpen by rememberSaveable { mutableStateOf(false) }
                 var coopRole by rememberSaveable { mutableStateOf<CoopRole?>(null) }
+                var hostCourse by rememberSaveable { mutableIntStateOf(0) }
                 SideEffect {
                     if (coopRole == null && selectedLevel == null)
                         soloMusic.select(SoloMusicScene.MENU, settings.musicEnabled, settings.musicVolume)
                 }
-                DisposableEffect(settings.keepScreenAwake, selectedLevel) {
-                    if (settings.keepScreenAwake && selectedLevel != null) {
+                // Only observe entry and exit here. Individual game frames belong to the board.
+                val teamRound = if (coopRole != null) {
+                    val lobby = coopLobby.connection.state.collectAsState()
+                    remember(lobby) { derivedStateOf { lobby.value.round != null } }.value
+                } else false
+                val inRound = selectedLevel != null || teamRound
+                LaunchedEffect(inRound) {
+                    // Let both landscape grips work even when the system is locked in portrait.
+                    // Restoring in the menu avoids undoing the request during Activity recreation.
+                    val orientation = if (inRound) ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                        else ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+                    if (requestedOrientation != orientation) requestedOrientation = orientation
+                }
+                DisposableEffect(settings.keepScreenAwake, inRound) {
+                    if (settings.keepScreenAwake && inRound) {
                         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                     } else {
                         window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                     }
                     onDispose { window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }
                 }
-                DisposableEffect(selectedLevel) {
+                DisposableEffect(inRound) {
                     val insetsController = WindowCompat.getInsetsController(window, window.decorView)
-                    if (selectedLevel != null) {
+                    if (inRound) {
                         insetsController.systemBarsBehavior =
                             WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
                         insetsController.hide(WindowInsetsCompat.Type.systemBars())
@@ -93,6 +112,7 @@ class MainActivity : ComponentActivity() {
                     if (coopRole != null) {
                         CoopLobbyScreen(
                             role = coopRole!!,
+                            hostCourse = hostCourse,
                             connection = coopLobby.connection,
                             sensitivity = settings.sensitivity,
                             playerSettings = settings,
@@ -139,7 +159,10 @@ class MainActivity : ComponentActivity() {
                                 selectedLevel = levelIndex
                             },
                             onOpenSettings = { settingsOpen = true },
-                            onHostGame = { coopRole = CoopRole.HOST },
+                            onHostGame = { index ->
+                                hostCourse = index
+                                coopRole = CoopRole.HOST
+                            },
                             onJoinGame = { coopRole = CoopRole.GUEST },
                             modifier = Modifier.padding(innerPadding)
                         )

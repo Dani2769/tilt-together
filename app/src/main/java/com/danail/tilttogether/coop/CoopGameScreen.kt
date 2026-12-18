@@ -22,7 +22,6 @@ import com.danail.tilttogether.input.rememberTiltDisplayRotation
 
 import androidx.activity.compose.LocalActivity
 import android.content.res.Configuration
-import android.view.WindowManager
 import android.view.HapticFeedbackConstants
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Canvas
@@ -45,9 +44,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.core.view.WindowCompat
-import androidx.core.view.WindowInsetsCompat
-import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.findViewTreeLifecycleOwner
@@ -137,16 +133,6 @@ fun CoopGameScreen(connection: CoopConnection, role: CoopRole, round: CoopRoundS
         // and the control watchdog still protect a player who leaves the app.
         onDispose { owner?.lifecycle?.removeObserver(observer) }
     }
-    DisposableEffect(activity, playerSettings.keepScreenAwake) {
-        val bars = WindowCompat.getInsetsController(activity.window, activity.window.decorView)
-        bars.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-        bars.hide(WindowInsetsCompat.Type.systemBars())
-        if (playerSettings.keepScreenAwake) activity.window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        onDispose {
-            bars.show(WindowInsetsCompat.Type.systemBars())
-            activity.window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        }
-    }
     LaunchedEffect(rotation, landscape) {
         // A new screen or coordinate frame must never reuse an old neutral angle.
         val wasCalibrated = if (role == CoopRole.HOST) round.hostCalibrated else round.guestCalibrated
@@ -226,7 +212,12 @@ fun CoopGameScreen(connection: CoopConnection, role: CoopRole, round: CoopRoundS
     val partnerReady = if (role == CoopRole.HOST) round.guestCalibrated else round.hostCalibrated
     var options by remember { mutableStateOf(false) }
     val askLeave = {
-        if (active) connection.suspendRound(round.token)
+        // A partner can finish calibrating while this dialog is open. Withdraw
+        // our ready state first so the clock can't start behind the dialog.
+        if (active || calibrated || collecting || neutral != null) {
+            resetLocalControls()
+            connection.suspendRound(round.token)
+        }
         leaveDialog = true
     }
     BackHandler {
@@ -247,37 +238,68 @@ fun CoopGameScreen(connection: CoopConnection, role: CoopRole, round: CoopRoundS
     Box(Modifier.fillMaxSize().arcadeBackground().safeDrawingPadding(), contentAlignment = Alignment.Center) {
         when {
             round.phase == CoopPhase.WON || round.phase == CoopPhase.LOST ->
-                TeamResult(round, role, previousBestScore, connection, askLeave)
+                TeamResult(round, role, previousBestScore, connection, records, askLeave)
             !landscape -> Column(Modifier.widthIn(max = 460.dp).verticalScroll(rememberScrollState()).padding(20.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 Kicker(courseLabel(round.levelIndex), NeonPurple)
                 Text(level.name, fontWeight = FontWeight.Black, style = MaterialTheme.typography.headlineMedium)
                 TeamBoard(round, Modifier.fillMaxWidth().aspectRatio(1.85f))
                 Text("Rotate to landscape", color = NeonGreen, style = MaterialTheme.typography.titleLarge)
-                Text("Hold your device sideways to calibrate. The team timer is paused.",
+                Text("Hold your device sideways to calibrate. If needed, enable auto-rotate or leave split screen. The timer will wait.",
                     color = NeonMutedText, textAlign = TextAlign.Center)
                 TextButton(onClick = askLeave) { Text("Leave") }
             }
             active -> {
+                val compact = compactGameHud()
+                val wrongKey = touchesWrongKey(round)
+                var warning by remember(round.token) { mutableStateOf<String?>(null) }
+                var previousKeys by remember(round.token) { mutableIntStateOf(round.collectedIds.size) }
+                LaunchedEffect(wrongKey, round.collectedIds) {
+                    val expired = previousKeys == 1 && round.collectedIds.isEmpty() &&
+                        (teamCourseAt(round.levelIndex)?.linkSeconds ?: 0) > 0
+                    previousKeys = round.collectedIds.size
+                    when {
+                        wrongKey -> warning = "Wrong key • Check your clues"
+                        expired -> warning = "Link expired • Try again"
+                        else -> Unit
+                    }
+                    if (warning != null && !wrongKey) {
+                        delay(1100)
+                        warning = null
+                    }
+                }
+                val plate = level.pressureSwitch
+                val signal = if (plate != null && !round.gateOpen && round.ball == plate.position)
+                    signalFeedback(round, horizontalControl, input) else null
+                val keyCount = if (level.collectibles.isNotEmpty())
+                    "Keys ${round.collectedIds.size}/${level.collectibles.size}" else null
+                val hold = if (plate != null && !round.gateOpen && round.switchHold > 0f)
+                    "${(100 * round.switchHold / plate.holdSeconds).toInt()}%" else null
                 Column(Modifier.fillMaxSize()) {
-                    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(horizontal = 12.dp),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text(when {
-                            round.damageCooldown > 0f -> if (round.activeCheckpointId == null) "Try again" else "Back at checkpoint"
-                            round.slowdownRemaining > 0f -> "Slowed"
-                            else -> level.name
-                        }, Modifier.weight(1f), fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
-                            maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(horizontal = if (compact) 6.dp else 12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(if (compact) 6.dp else 12.dp),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(when {
+                                round.damageCooldown > 0f -> if (round.activeCheckpointId == null) "Try again" else "Back at checkpoint"
+                                warning != null -> warning.orEmpty()
+                                round.slowdownRemaining > 0f -> "Slowed"
+                                else -> level.name
+                            }, color = if (warning != null) NeonYellow else NeonText,
+                                fontSize = 14.sp, lineHeight = 18.sp, fontWeight = FontWeight.SemiBold,
+                                maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            if (compact && (hold != null || keyCount != null)) {
+                                Text(hold ?: keyCount.orEmpty(), color = NeonYellow, fontSize = 12.sp, lineHeight = 16.sp)
+                            }
+                        }
                         if (level.timeLimitSeconds > 0) Text(formatTime(round.seconds), fontSize = 18.sp,
-                            fontWeight = FontWeight.Bold, color = if (round.seconds <= 10) NeonDanger else NeonText)
+                            fontWeight = FontWeight.Bold, maxLines = 1, color = if (round.seconds <= 10) NeonDanger else NeonText)
                         if (!practice) Text("♥".repeat(round.health) + "♡".repeat(MAX_HEALTH - round.health),
                             Modifier.semantics { contentDescription = "${round.health} hearts" },
                             color = NeonDanger, fontSize = 18.sp, maxLines = 1)
-                        if (level.collectibles.isNotEmpty()) Text("Keys ${round.collectedIds.size}/${level.collectibles.size}",
+                        if (!compact && keyCount != null) Text(keyCount,
                             color = NeonYellow, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
-                        val plate = level.pressureSwitch
-                        if (plate != null && !round.gateOpen && round.switchHold > 0f)
-                            Text("${(100 * round.switchHold / plate.holdSeconds).toInt()}%", color = NeonYellow)
+                        if (!compact && hold != null) Text(hold, color = NeonYellow)
                         TextButton(onClick = { connection.suspendRound(round.token) }) { Text("Pause") }
                     }
                     Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
@@ -298,10 +320,16 @@ fun CoopGameScreen(connection: CoopConnection, role: CoopRole, round: CoopRoundS
                             drawLine(NeonMutedText, center - direction, center + direction, 2.dp.toPx(), StrokeCap.Round)
                             drawCircle(axisColor, 3.dp.toPx(), center + direction * (input / sensitivity.speedMultiplier))
                         }
-                        Text(axis, color = axisColor, fontWeight = FontWeight.Bold, fontSize = 15.sp)
-                        Text(objective, Modifier.weight(1f), fontSize = 15.sp, lineHeight = 19.sp,
+                        Text(if (!compact) axis else if (horizontalControl) "Left / right" else "Up / down",
+                            color = axisColor, fontWeight = FontWeight.Bold, fontSize = if (compact) 12.sp else 15.sp)
+                        Text(signal ?: objective, Modifier.weight(1f), fontSize = if (compact) 13.sp else 15.sp, lineHeight = 18.sp,
                             textAlign = TextAlign.End, fontWeight = FontWeight.SemiBold,
-                            color = if (round.linkRemaining > 0f || clue != null) NeonYellow else NeonText)
+                            color = when {
+                                round.linkRemaining > 0f && round.linkRemaining <= 3f -> NeonDanger
+                                signal != null && round.switchHold > 0f -> NeonGreen
+                                signal != null || round.linkRemaining > 0f || clue != null -> NeonYellow
+                                else -> NeonText
+                            })
                     }
                 }
             }
@@ -326,7 +354,7 @@ fun CoopGameScreen(connection: CoopConnection, role: CoopRole, round: CoopRoundS
                         Text(when {
                             awaitingCalibrationReset -> "Waiting for both controls to reset…"
                             calibrated -> "Calibrated. Waiting for your partner…"
-                            !sensorAvailable -> "A rotation sensor is required to play."
+                            !sensorAvailable -> "No motion sensor available. Check your device settings."
                             else -> calibrationMessage
                         }, color = if (sensorAvailable) NeonText else NeonDanger, style = MaterialTheme.typography.bodyMedium)
                         if (!calibrated) Action(if (collecting) "Calibrating…" else "Calibrate", {
@@ -385,25 +413,29 @@ private fun TeamBoard(round: CoopRoundState, modifier: Modifier) {
 
 @Composable
 private fun TeamResult(round: CoopRoundState, role: CoopRole, previousBestScore: Int,
-                       connection: CoopConnection, leave: () -> Unit) {
+                       connection: CoopConnection, records: CoopRecordsRepository, leave: () -> Unit) {
     val won = round.phase == CoopPhase.WON
     val practice = round.levelIndex == COOP_PRACTICE_INDEX
     val bonus = round.levelIndex == COOP_SPLIT_CLUE_INDEX
     val last = round.levelIndex == COOP_LEVELS.lastIndex
+    // Anyone can choose Final Circuit directly from the guide.
+    val campaignComplete = remember(round.roundId) {
+        won && round.levelIndex in COOP_LEVELS.indices &&
+            COOP_LEVELS.indices.all { it == round.levelIndex || records.load(it) != null }
+    }
     Column(Modifier.widthIn(max = 520.dp).verticalScroll(rememberScrollState()).padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         Kicker(COOP_COURSES[round.levelIndex].name.uppercase(), NeonPurple)
         Text(when {
             won && practice -> "Practice complete!"
-            won && last -> "Team campaign complete!"
+            campaignComplete && (last || previousBestScore < 0) -> "Team campaign complete!"
             won -> "Goal reached together!"
             round.health == 0 -> "Out of hearts"
             else -> "Time’s up"
         }, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold,
             color = if (won) NeonGreen else NeonDanger)
         round.result?.let { result ->
-            Text("${"★".repeat(result.stars)}${"☆".repeat(3 - result.stars)}   ${result.score} pts",
-                style = MaterialTheme.typography.titleLarge, color = NeonYellow, fontWeight = FontWeight.Bold)
+            RoundAward(result.stars, result.score)
             Text("${formatTime(result.elapsedSeconds)}   ·   ${result.health} hearts   ·   ${result.hits} hits")
             Text(when {
                 previousBestScore < 0 -> "First team record on this device!"
@@ -411,6 +443,11 @@ private fun TeamResult(round: CoopRoundState, role: CoopRole, previousBestScore:
                 result.score == previousBestScore -> "Matched your team best!"
                 else -> "Team best on this device   $previousBestScore pts"
             }, color = NeonGreen)
+            if (result.stars < 3) {
+                val target = teamExpertTime(COOP_LEVELS[round.levelIndex].timeLimitSeconds)
+                Text("For 3 stars, finish in ${formatTime(target)} with all 3 hearts and at most 5 hits.",
+                    style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center, color = NeonMutedText)
+            }
         }
         if (!won) Text(COOP_COURSES[round.levelIndex].description, color = NeonMutedText, textAlign = TextAlign.Center)
         if (role == CoopRole.HOST) {

@@ -10,6 +10,19 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class CoopConnectionTest {
+    @Test fun hostCanStartTheCourseChosenInTheGuideWithoutChangingTheRoom() {
+        CoopConnection().use { host -> CoopConnection().use { guest ->
+            host.host("127.0.0.1", COOP_PRACTICE_INDEX)
+            connect(host, guest)
+            awaitState(guest) { it.selectedLevelIndex == COOP_PRACTICE_INDEX }
+            host.setReady(true)
+            guest.setReady(true)
+            awaitState(host) { it.hostReady && it.guestReady }
+            host.startGame()
+            assertEquals(COOP_PRACTICE_INDEX, awaitState(guest) { it.round != null }.round!!.levelIndex)
+        } }
+    }
+
     @Test fun onlyHostCanSwapAndGuestReceivesNewAssignment() {
         CoopConnection().use { host -> CoopConnection().use { guest ->
             host.host("127.0.0.1"); connect(host, guest)

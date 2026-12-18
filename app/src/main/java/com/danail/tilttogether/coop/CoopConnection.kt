@@ -99,7 +99,10 @@ class CoopConnection internal constructor(
     }
 
     private inner class Wire(val socket: Socket) : Closeable {
-        private val input = socket.getInputStream()
+        // Keep the frame length bound below without a socket read for every byte.
+        private val input = socket.getInputStream().buffered()
+        // Guest only. A replacement socket must receive its own board before sending tilt.
+        var lastRoundAt: Long? = null
         private val outbound = CoopOutbound(outgoing::execute, { writeFrame(socket, it) }, ::close)
         private val writeWatchdog = deadlines.scheduleWithFixedDelay({
             // SO_TIMEOUT only covers reads. Close from outside the writer if it stalls.
@@ -144,10 +147,12 @@ class CoopConnection internal constructor(
         if (session === active && !active.closed) mutableState.value = change(mutableState.value)
     }
 
-    fun host(address: String) {
+    fun host(address: String, courseIndex: Int = 0) {
         require(validLobbyAddress(address)) { "Select a valid local IPv4 address." }
+        require(courseIndex in COOP_COURSES.indices) { "Choose an available course." }
         val code = "%06d".format(java.util.Locale.ROOT, SecureRandom().nextInt(1_000_000))
-        val active = start(CoopLobbyState(CoopRole.HOST, CoopStatus.CONNECTING, address, roomCode = code))
+        val active = start(CoopLobbyState(CoopRole.HOST, CoopStatus.CONNECTING, address,
+            roomCode = code, selectedLevelIndex = courseIndex))
         workers.execute {
             try {
                 val server = ServerSocket()
@@ -304,7 +309,6 @@ class CoopConnection internal constructor(
                     }
                     wire.send("TILT_LOBBY $COOP_PROTOCOL_VERSION $code ${active.guestIdentity}")
                     if (wire.read() != "WELCOME $COOP_PROTOCOL_VERSION") throw IOException("Room code, version or reserved guest mismatch")
-                    var receivedRound = false
                     while (!active.closed) {
                         when (val frame = wire.read()) {
                             "CLOSE" -> { intentionalClose = true; throw IOException("Host closed room") }
@@ -319,11 +323,13 @@ class CoopConnection internal constructor(
                             else -> {
                                 if (frame.startsWith("ROUND ")) {
                                     val round = CoopRoundState.parse(frame)
-                                    receivedRound = true
                                     recoveryUntil = 0L
-                                    socket.soTimeout = 8_000
-                                    publish(active) { it.copy(status = CoopStatus.CONNECTED, recoverySeconds = 0,
-                                        round = round, selectedLevelIndex = round.levelIndex) }
+                                    if (wire.lastRoundAt == null) socket.soTimeout = 8_000
+                                    publish(active) {
+                                        wire.lastRoundAt = System.nanoTime()
+                                        it.copy(status = CoopStatus.CONNECTED, recoverySeconds = 0,
+                                            round = round, selectedLevelIndex = round.levelIndex)
+                                    }
                                     continue
                                 }
                                 val fields = frame.split(' ')
@@ -333,7 +339,7 @@ class CoopConnection internal constructor(
                                 val selected = fields[3].toInt().also { require(it in COOP_COURSES.indices) }
                                 val revision = fields[4].toInt().also { require(it >= 0) }
                                 // During recovery wait for the fresh snapshot before mounting the game.
-                                publish(active) { it.copy(status = if (recoveryUntil != 0L && !receivedRound)
+                                publish(active) { it.copy(status = if (recoveryUntil != 0L)
                                     CoopStatus.RECONNECTING else CoopStatus.CONNECTED,
                                     hostReady = fields[1] == "1", guestReady = fields[2] == "1",
                                     selectedLevelIndex = selected, selectionRevision = revision,
@@ -343,7 +349,11 @@ class CoopConnection internal constructor(
                     }
                 } catch (_: Exception) {
                     if (active.closed || session !== active) break
-                    val recoverable = !intentionalClose && everConnected && state.value.round != null
+                    // A drop just as Start is tapped can lose the very first ROUND.
+                    // The host already reserved that round for this guest's identity.
+                    val last = state.value
+                    val recoverable = !intentionalClose && everConnected &&
+                        (last.round != null || (last.hostReady && last.guestReady) || recoveryUntil != 0L)
                     if (!recoverable) {
                         publish(active) { it.copy(status = if (everConnected) CoopStatus.DISCONNECTED else CoopStatus.ERROR,
                             round = null, hostReady = false, guestReady = false, recoverySeconds = 0,
@@ -575,7 +585,12 @@ class CoopConnection internal constructor(
         } else {
             val wire = active.peer ?: return
             when (command) {
-                "INPUT" -> wire.sendLatest("INPUT $token $value")
+                "INPUT" -> {
+                    // A one-way outage can leave the guest steering a frozen board.
+                    // Withhold tilt so the host's input watchdog freezes both players.
+                    val seen = wire.lastRoundAt ?: return
+                    if (System.nanoTime() - seen <= UPDATE_MAX_AGE_NS) wire.sendLatest("INPUT $token $value")
+                }
                 "SUSPEND" -> wire.send("SUSPEND $token ${reason.name}")
                 "CAL" -> wire.send("CAL $token")
             }

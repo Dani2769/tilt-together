@@ -205,6 +205,9 @@ internal class CoopRoundEngine(token: Int, private val level: GameLevel = COOP_L
     var state = CoopRoundState(token, ball = level.start, remaining = level.timeLimitSeconds.toFloat(), levelIndex = levelIndex)
         private set
     private var touching = false
+    // Keep a single clock for scoring, patrols and the deadline. Two Float accumulators
+    // drift apart over the thousands of physics steps in a timed round.
+    private var elapsedSeconds = 0.0
     private val wallHits = ArrayDeque<Float>()
     private var nextEventId = 0
     private fun emit(sound: GameSound) {
@@ -241,8 +244,8 @@ internal class CoopRoundEngine(token: Int, private val level: GameLevel = COOP_L
     }
 
     fun tick(seconds: Float, horizontal: Float, vertical: Float) {
-        if (!seconds.isFinite() || !horizontal.isFinite() || !vertical.isFinite()) return
-        val dt = seconds.coerceIn(0f, 0.05f)
+        if (!seconds.isFinite() || seconds <= 0f || !horizontal.isFinite() || !vertical.isFinite()) return
+        val dt = seconds.coerceAtMost(0.05f)
         if (state.phase == CoopPhase.COUNTDOWN) {
             val previous = ceil(state.countdown.toDouble()).toInt()
             val left = (state.countdown - dt).coerceAtLeast(0f)
@@ -257,19 +260,36 @@ internal class CoopRoundEngine(token: Int, private val level: GameLevel = COOP_L
         val y = if (practice && state.practiceStep == 0) 0f else vertical.coerceIn(-1.35f, 1.35f)
         val strength = maxOf(abs(x), abs(y), 0.0001f)
         val scale = maxOf(1f, sqrt(x * x + y * y) / strength)
+        // Signal pads read each player's own tilt. Diagonal speed limiting applies only to travel.
+        val gesture = TiltInput(x, y)
+        var travel = TiltInput(x / scale, y / scale)
         // Small steps also catch moving walls sweeping across a stationary ball.
         val steps = ceil((dt / 0.005f).toDouble()).toInt().coerceAtLeast(1)
-        repeat(steps) { if (state.phase == CoopPhase.PLAYING) step(dt / steps, TiltInput(x / scale, y / scale)) }
+        repeat(steps) {
+            if (state.phase != CoopPhase.PLAYING) return@repeat
+            val before = state
+            step(dt / steps, travel, gesture)
+            // Don't carry a stale move past a respawn or into the next practice lesson.
+            if (state.health < before.health || state.practiceStep != before.practiceStep) travel = TiltInput(0f, 0f)
+        }
         if (state.phase == CoopPhase.WON && state.result == null) state = state.copy(result = calculateCoopResult(state))
     }
 
-    private fun step(dt: Float, input: TiltInput) {
+    private fun step(dt: Float, travel: TiltInput, gesture: TiltInput) {
+        elapsedSeconds += dt
+        val elapsed = elapsedSeconds.toFloat()
+        // As in solo, reaching zero ends the round before any move or pickup on that step.
+        if (level.timeLimitSeconds > 0 && elapsed >= level.timeLimitSeconds) {
+            state = state.copy(phase = CoopPhase.LOST, elapsed = level.timeLimitSeconds.toFloat(), remaining = 0f)
+            emit(GameSound.GAME_OVER)
+            return
+        }
         val previousMoving = movingObstaclesAt(level, state.elapsed)
         val link = (state.linkRemaining - dt).coerceAtLeast(0f)
         val expired = state.linkRemaining > 0f && link == 0f
         if (expired) emit(GameSound.COLLISION)
         else if (link > 0f && link <= 3f && ceil(link) < ceil(state.linkRemaining)) emit(GameSound.COUNTDOWN)
-        state = state.copy(elapsed = state.elapsed + dt, remaining = (state.remaining - dt).coerceAtLeast(0f),
+        state = state.copy(elapsed = elapsed, remaining = (level.timeLimitSeconds - elapsed).coerceAtLeast(0f),
             linkRemaining = link, collectedIds = if (expired) emptySet() else state.collectedIds,
             slowdownRemaining = (state.slowdownRemaining - dt).coerceAtLeast(0f),
             damageCooldown = (state.damageCooldown - dt).coerceAtLeast(0f))
@@ -277,7 +297,7 @@ internal class CoopRoundEngine(token: Int, private val level: GameLevel = COOP_L
         val swept = previousMoving.zip(moving) { a, b -> Obstacle(minOf(a.left, b.left), minOf(a.top, b.top), maxOf(a.right, b.right), maxOf(a.bottom, b.bottom)) }
         val speed = TILT_SPEED_PER_SECOND * if (state.slowdownRemaining > 0f) WALL_SLOWDOWN_MULTIPLIER else 1f
         val docked = signal != null && !state.gateOpen && state.ball == level.pressureSwitch?.position
-        val delta = tiltDisplacement(input, if (docked) 0f else speed, dt, COOP_ASPECT)
+        val delta = tiltDisplacement(travel, if (docked) 0f else speed, dt, COOP_ASPECT)
         val movingContact = ballIntersectsAnyObstacle(state.ball, swept, COOP_ASPECT) ||
             movementIntersectsAnyObstacle(state.ball, delta.x, delta.y, swept, COOP_ASPECT)
         if (movingContact) {
@@ -289,7 +309,7 @@ internal class CoopRoundEngine(token: Int, private val level: GameLevel = COOP_L
                 damageAndRespawn()
             } else {
                 state = state.copy(ball = move.position)
-                updateSwitch(dt, input, docked)
+                updateSwitch(dt, gesture, docked)
                 if (practice) {
                     val target = PRACTICE_TARGETS.getOrNull(state.practiceStep)
                     if (target != null) {
@@ -326,10 +346,6 @@ internal class CoopRoundEngine(token: Int, private val level: GameLevel = COOP_L
                 }
             }
         }
-        if (level.timeLimitSeconds > 0 && state.remaining == 0f && state.phase == CoopPhase.PLAYING) {
-            state = state.copy(phase = CoopPhase.LOST)
-            emit(GameSound.GAME_OVER)
-        }
     }
 
     private fun updateSwitch(dt: Float, input: TiltInput, docked: Boolean) {
@@ -340,7 +356,7 @@ internal class CoopRoundEngine(token: Int, private val level: GameLevel = COOP_L
         val dy = state.ball.y - plate.position.y
         val inside = sqrt(dx * dx + dy * dy) <= plate.radius - BALL_RADIUS
         if (signal == null) {
-            val hold = if (inside) (state.switchHold + dt).coerceAtMost(plate.holdSeconds) else 0f
+            val hold = if (inside) plate.advanceHold(state.switchHold, dt) else 0f
             state = state.copy(switchHold = hold, gateOpen = hold >= plate.holdSeconds)
         } else if (inside) {
             if (!docked) emit(GameSound.CHECKPOINT)

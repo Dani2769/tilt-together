@@ -20,7 +20,9 @@ class PressureSwitchTest {
         assertFalse(engine.state.gateOpen)
         assertTrue(engine.state.switchHold > 0f)
         assertEquals(engine.state, CoopRoundState.parse(engine.state.frame()))
-        repeat(22) { engine.tick(0.05f, 0f, 0f) }
+        repeat(20) { engine.tick(0.05f, 0f, 0f) }
+        assertFalse(engine.state.gateOpen)
+        engine.tick(0.05f, 0f, 0f)
         assertTrue(engine.state.gateOpen)
         assertEquals(2f, engine.state.switchHold, 0f)
         repeat(30) { engine.tick(0.05f, -1f, 0f) }
